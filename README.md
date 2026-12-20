@@ -63,16 +63,24 @@ const raw = await client.graphql("ExploreNewsFeed", { variables: { restId: "123"
 
 | Namespace | Highlights |
 | --- | --- |
-| `client.tweets` | `get`, `detail`, `create`, `createNote`, `createThread`, `delete`, `like`, `unlike`, `retweet`, `unretweet`, `favoriters`, `retweeters` |
-| `client.users` | `viewer`, `getByUsername`, `getById`, `tweets`, `replies`, `highlights`, `photos`, `videos`, `likes`, `followers`, `following`, `follow`, `unfollow`, `block`, `unblock`, `mute`, `unmute` |
-| `client.timelines` | `home`, `homeLatest` |
-| `client.search` | `tweets` (`Top`/`Latest`/`People`/`Media`), `typeahead` |
-| `client.bookmarks` | `list`, `search`, `add`, `remove`, `createFolder`, `deleteFolder` |
-| `client.lists` | `get`, `create`, `update`, `delete`, `members`, `removeMember`, `subscribe`, `unsubscribe` |
-| `client.notifications` | `list` (`All`/`Verified`/`Mentions`), `badgeCounts`, `markSeen` |
-| `client.account` | `settings`, `updateSettings`, `updateProfile`, `verifyCredentials` |
-| `client.media` | `upload` (chunked `INIT`/`APPEND`/`FINALIZE`/`STATUS`), `setAltText` |
+| `client.tweets` | `get`, `detail`, `create` (polls, disclosures, AI/Grok), `createNote`, `createThread`, `pin`/`unpin`, `highlight`, `hideReply`, `editHistory`, `quotes`, `updateDisclosure`, `brandPartner*`, `favoriters`, `retweeters` |
+| `client.users` | `viewer`, `getByUsername`, `getById`, `getByIds`, `resolveUserId`/`resolveUsername`, `about`, `parodyLabel`, `articles`, `originals`, `reposts`, `live`, `followers`, `verifiedFollowers`, `follow`, `avatar`/`banner`, `mutedKeywords` |
+| `client.timelines` | `home`, `homeLatest`, `pinned`, `updatePinned`, `immersive`, `applyFeedback` |
+| `client.search` | `tweets`, `users` (`People`), `typeahead`, `globalTypeahead`, `mentionTypeahead`, `hashtagTypeahead`, `getSafety`/`updateSafety` |
+| `client.bookmarks` | `list`, `search`, `add`, `remove`, `folders`, `folderTweets`, `addToFolder`/`removeFromFolder`, `createFolder`, `renameFolder`, `deleteFolder`, `clearAll` |
+| `client.lists` | `get`, `create`, `update`, `delete`, `tweets`, `members`, `subscribers`, `addMember`/`removeMember`, `owned`, `memberships`, `discover`, `search`, `pin`/`unpin`, `setBanner`/`deleteBanner` |
+| `client.notifications` | `list`, `detail`, `tweetNotifications`, `badgeCounts`, `restBadgeCounts`, `updateSettings`, `markSeen`, `stream` (LivePipeline SSE) |
+| `client.account` | `settings`, `updateSettings`, `updateProfile`, `verifyCredentials`, `elevate`, `listMultiAccounts`, `switchMultiAccount`, `logoutAllMultiAccounts` |
+| `client.media` | `upload` (`upload.json` / `upload2.json`, retries, `AbortSignal`), `uploadFromUrl`, `setAltText`, `addSubtitles`, `deleteMediaTags` |
 | `client.trends` | `explore`, `trends`, `forYou`, `news` |
+| Extended & Streaming | `grok` (`chatStream` NDJSON), `dms` (`streamEvents` SSE), `communities`, `articles`, `drafts`, `notes`, `cashtags`, `spaces`, `safety`, `report`, `translate`, `topics`, `syndication`, `news`, `sports`, `elections`, `immersive` |
+| E2EE & Business | `xchat` (ECDH P-256 + AES-256-GCM + protobuf + keyregistry), `xcalls` (WebRTC WS signaling), `money`, `handles`, `studio`, `insights`, `subscriptions`, `premium`, `ads`, `devices`, `webpush`, `delegates`, `professional` |
+
+## Identities, Streaming & TLS Parity
+
+- `identity?: "web" | "mobile-web" | "x-pro"` — switches origin/referer/browser preset dynamically.
+- `client.streamNdjson()` / `client.streamSse()` / `client.openWebSocket()` — signs cookies, Bearer, CSRF/guest, and `x-client-transaction-id` via `@drktgh/virtual`.
+- `client.capabilities()` — reports active identity, streaming support, and TLS backend (`rustls-preset-h2`, or `boringssl-ja4` when `virtual_bridge` is built with `--features network-wreq`).
 
 ## Authentication Modes
 
@@ -87,7 +95,8 @@ const raw = await client.graphql("ExploreNewsFeed", { variables: { restId: "123"
 ```sh
 bun install
 bun run typecheck   # tsc --noEmit across src/, test/, examples/
-bun test test/      # fast offline unit tests (mock transport)
+bun test test/      # fast offline unit & contract tests (mock transport)
+bun run codegen     # generate strict TypeScript types from x-apis.json
 bun run test:live   # opt-in live X integration test (X_LIVE_TEST=1)
 ```
 

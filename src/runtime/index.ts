@@ -7,6 +7,14 @@ export {
   type JetfuelDecodedStep,
 } from "./castle.ts";
 export {
+  detectBridgeCapabilities,
+  resolveClientIdentity,
+  type ClientIdentityPreset,
+  type ResolvedClientIdentity,
+  type TlsTransportPreference,
+  type TransportCapabilities,
+} from "./identities.ts";
+export {
   VirtualRuntime,
   normalizeClientLanguage,
   resolveDefaultBridgeBinary,

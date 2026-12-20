@@ -98,6 +98,12 @@ import {
   type XChatNamespace,
 } from "./namespaces/xchat.ts";
 import { loginWithCastleJetfuel } from "./runtime/castle.ts";
+import {
+  detectBridgeCapabilities,
+  resolveClientIdentity,
+  type ResolvedClientIdentity,
+  type TransportCapabilities,
+} from "./runtime/identities.ts";
 import { VirtualRuntime } from "./runtime/session.ts";
 import {
   openSignedStream,
@@ -190,6 +196,7 @@ export class TwitterClient implements AsyncDisposable {
   private readonly featureFlagsPath: string;
   private readonly runtime: VirtualRuntime | null;
   private readonly transport: TwitterTransport;
+  private readonly identityProfile: ResolvedClientIdentity;
   private catalogIndex: CatalogIndex | null = null;
   private flatFlags: Record<string, unknown> = {};
   private flagsSnapshot: FeatureFlagsSnapshot | null = null;
@@ -240,6 +247,7 @@ export class TwitterClient implements AsyncDisposable {
 
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
+    this.identityProfile = resolveClientIdentity(options.identity);
     this.actAsUserId = options.actAsUserId ?? null;
     this.multiUserId = options.multiUserId ?? null;
     this.cacheDir = resolve(options.cacheDir ?? DEFAULT_CACHE_DIR);
@@ -259,7 +267,9 @@ export class TwitterClient implements AsyncDisposable {
         options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
       const locale = options.locale ?? "en-US";
       this.runtime = new VirtualRuntime({
-        browser: options.browser ?? "chrome-desktop",
+        browser: options.browser ?? this.identityProfile.defaultBrowser,
+        identity: this.identityProfile,
+        tlsProfile: options.tlsProfile ?? "auto",
         cacheDir: this.cacheDir,
         ...(options.bridgeBinaryPath ? { bridgeBinaryPath: options.bridgeBinaryPath } : {}),
         ...(options.proxyUrl ? { proxyUrl: options.proxyUrl } : {}),
@@ -425,6 +435,8 @@ export class TwitterClient implements AsyncDisposable {
     const discovered: XApiCatalog = await discoverCatalog({
       cacheDir: this.cacheDir,
       catalogPath: this.catalogPath,
+      origin: this.identityProfile.origin,
+      assetBase: this.identityProfile.assetBase,
       refresh: force,
       maxAgeMs: this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS,
       ...(runtime
@@ -862,6 +874,17 @@ export class TwitterClient implements AsyncDisposable {
     },
   ): Promise<WebSocket> {
     return openSignedWebSocket(this.transport, url, options);
+  }
+
+  /** Report active identity, TLS backend (`rustls` vs BoringSSL/JA4), and streaming capabilities. */
+  capabilities(): TransportCapabilities {
+    return detectBridgeCapabilities({
+      identity: this.identityProfile,
+      browser: this.options.browser ?? this.identityProfile.defaultBrowser,
+      bridgeBinaryPath: this.runtime?.resolvedBridgeBinaryPath ?? null,
+      tlsPreference: this.options.tlsProfile ?? "auto",
+      isCustomTransport: this.runtime === null,
+    });
   }
 
   /** Return underlying `@drktgh/virtual` session diagnostics. */

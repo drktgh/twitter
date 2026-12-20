@@ -60,6 +60,7 @@ export interface DiscoveredRestEndpoint {
   readonly templated: boolean;
   readonly chunk: string;
   readonly request: RequestTemplate;
+  readonly requests?: readonly RequestTemplate[];
   readonly response?: unknown;
 }
 
@@ -1420,34 +1421,83 @@ export function extractProviderBindings(
   return bindings;
 }
 
-/** Extract REST API endpoints (`/1.1/*`, `/2/*`, `/i/api/*`) from a JS bundle chunk. */
+function inferRestHost(rawPath: string): string {
+  if (rawPath.startsWith("/i/media/upload")) return "https://upload.x.com";
+  if (rawPath.startsWith("/onboarding/web/")) return "https://jf.x.com";
+  return X_API_ORIGIN;
+}
+
+function mergeRequestTemplates(
+  existing: readonly RequestTemplate[],
+  incoming: readonly RequestTemplate[],
+): RequestTemplate[] {
+  const byKey = new Map<string, RequestTemplate>();
+  for (const tpl of [...existing, ...incoming]) {
+    const key = `${tpl.method ?? ""}::${tpl.url}`;
+    if (!byKey.has(key)) byKey.set(key, tpl);
+  }
+  return [...byKey.values()].sort((a, b) =>
+    `${a.method ?? "ZZZ"}:${a.url}`.localeCompare(`${b.method ?? "ZZZ"}:${b.url}`),
+  );
+}
+
+/** Extract multi-method, multi-host REST endpoints (`/1.1/*`, `/2/*`, `/i/api/*`, `upload.x.com`, `jf.x.com`, `/fleets/v1/*`, Spaces). */
 export function parseRestEndpoints(source: string, chunk: string): DiscoveredRestEndpoint[] {
   const byPath = new Map<string, DiscoveredRestEndpoint>();
   const pathRe =
-    /["'`](\/(?:1\.1|2|i\/api)\/[A-Za-z0-9_./:-]+(?:\.json)?(?:\?[^"'`\s]*)?)["'`]/g;
+    /["'`]((?:https:\/\/(?:api|upload|jf|caps)\.x\.com|https:\/\/x\.com\/i\/api|https:\/\/[a-z0-9.-]*(?:pscp|periscope)\.tv)?\/(?:1\.1|2|i\/api|i\/media\/upload2?|fleets\/v1|onboarding\/web|api\/v1\/(?:audiospace|broadcast))[A-Za-z0-9_./:${}-]*(?:\.json)?(?:\?[^"'`\s]*)?)["'`]/gi;
 
   for (const m of source.matchAll(pathRe)) {
-    const rawPath = m[1];
-    if (!rawPath || rawPath.length < 6) continue;
+    const matched = m[1];
+    if (!matched || matched.length < 6) continue;
+    const isAbs = matched.startsWith("http");
+    let rawPath = matched;
+    let url = matched;
+    if (isAbs) {
+      try {
+        const parsed = new URL(matched);
+        rawPath = `${parsed.pathname}${parsed.search}`;
+      } catch {
+        continue;
+      }
+    } else {
+      url = `${inferRestHost(rawPath)}${rawPath}`;
+    }
+
     const idx = m.index ?? 0;
-    const nearby = source.slice(idx, Math.min(source.length, idx + 220));
+    const nearby = source.slice(idx, Math.min(source.length, idx + 240));
     const methodMatch = /method\s*:\s*["'`](GET|POST|PUT|DELETE|PATCH)["'`]/i.exec(nearby);
     const method = methodMatch?.[1] ? methodMatch[1].toUpperCase() : null;
     const templated = rawPath.includes("${");
-    const url = rawPath.startsWith("http") ? rawPath : `${X_API_ORIGIN}${rawPath}`;
-    const existing = byPath.get(rawPath);
-    if (existing && existing.request.method && !method) continue;
-    byPath.set(rawPath, {
-      path: rawPath,
+    const tpl: RequestTemplate = {
+      method,
       url,
-      templated,
-      chunk,
-      request: {
-        method,
+      headers: defaultRestHeaders(),
+    };
+
+    const existing = byPath.get(rawPath);
+    if (existing) {
+      const mergedRequests = mergeRequestTemplates(
+        existing.requests ?? [existing.request],
+        [tpl],
+      );
+      const primary =
+        existing.request.method || !tpl.method ? existing.request : tpl;
+      byPath.set(rawPath, {
+        ...existing,
+        request: primary,
+        requests: mergedRequests,
+      });
+    } else {
+      byPath.set(rawPath, {
+        path: rawPath,
         url,
-        headers: defaultRestHeaders(),
-      },
-    });
+        templated,
+        chunk,
+        request: tpl,
+        requests: [tpl],
+      });
+    }
   }
 
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
@@ -1587,8 +1637,19 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       }
       for (const ep of parseRestEndpoints(src, chunk)) {
         const prev = restEndpoints.get(ep.path);
-        if (!prev || (!prev.request.method && ep.request.method)) {
+        if (!prev) {
           restEndpoints.set(ep.path, ep);
+        } else {
+          const mergedRequests = mergeRequestTemplates(
+            prev.requests ?? [prev.request],
+            ep.requests ?? [ep.request],
+          );
+          const primary = prev.request.method || !ep.request.method ? prev.request : ep.request;
+          restEndpoints.set(ep.path, {
+            ...prev,
+            request: primary,
+            requests: mergedRequests,
+          });
         }
       }
       for (const ref of extractChunkRefs(src, chunk)) {

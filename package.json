@@ -12,7 +12,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test test/",
-    "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts"
+    "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts",
+    "codegen": "bun run scripts/codegen.ts"
   },
   "dependencies": {
     "@drktgh/virtual": "file:../virtual/packages/virtual",

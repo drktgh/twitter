@@ -79,7 +79,7 @@ Close every remaining live `x-web` op inside the shipped namespaces:
 
 ## Milestone 6 — Multi-Client Identities, BoringSSL/JA4 Parity & Catalog Codegen
 
-- [ ] Expand catalog crawler to preserve multi-method REST `requests[]`, `upload.x.com`, `jf.x.com`, `/fleets/v1/*`, and Periscope/Spaces paths.
-- [ ] Optional alternate client identities (mobile/TweetDeck profiles) where dynamically discoverable.
-- [ ] BoringSSL / GREASE / JA4 TLS+HTTP2 transport parity track in `@drktgh/virtual` (`--features network-wreq` when CMake + C++ toolchain is available).
-- [ ] TypeScript response-shape codegen from `x-apis.json` Relay fragments & Valibot schemas, plus automated live contract tests on X deployments.
+- [x] Expand catalog crawler to preserve multi-method REST `requests[]`, `upload.x.com`, `jf.x.com`, `/fleets/v1/*`, and Periscope/Spaces paths.
+- [x] Optional alternate client identities (mobile/TweetDeck profiles) where dynamically discoverable.
+- [x] BoringSSL / GREASE / JA4 TLS+HTTP2 transport parity track in `@drktgh/virtual` (`--features network-wreq` when CMake + C++ toolchain is available).
+- [x] TypeScript response-shape codegen from `x-apis.json` Relay fragments & Valibot schemas, plus automated live contract tests on X deployments.

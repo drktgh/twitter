@@ -6,6 +6,7 @@ import type {
   ResourceLimits,
   StorageState,
 } from "@drktgh/virtual";
+import type { ClientIdentityPreset, TlsTransportPreference } from "./runtime/identities.ts";
 import type { RateLimitInfo } from "./errors.ts";
 
 /** Outbound request executed by a {@link TwitterTransport}. */
@@ -169,6 +170,10 @@ export interface RestCallOptions {
 export interface TwitterClientOptions {
   /** Browser profile preset passed to `@drktgh/virtual`. @defaultValue `"chrome-desktop"` */
   readonly browser?: BrowserPreset;
+  /** Alternate X client identity preset (`"web" | "mobile-web" | "x-pro"`). @defaultValue `"web"` */
+  readonly identity?: ClientIdentityPreset;
+  /** Preferred TLS/HTTP2 transport backend (`"auto" | "rustls" | "boringssl-ja4"`). @defaultValue `"auto"` */
+  readonly tlsProfile?: TlsTransportPreference;
   /** Persistent cache directory for HTML/JS assets, catalog, and feature flags. */
   readonly cacheDir?: string;
   /** Optional explicit path to cached `x-apis.json`. Defaults to `<cacheDir>/x-apis.json`. */

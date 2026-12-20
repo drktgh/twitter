@@ -104,14 +104,16 @@ export class VirtualTwitterTransport implements TwitterTransport {
     if (req.requireAuth && !this.runtime.isAuthenticated) {
       throw new TwitterAuthError(`Request requires authentication: ${req.method} ${req.url}`);
     }
+    const identity = this.runtime.identity;
     const headers = mergeHeaders(
       {
         accept: "*/*",
         authorization: this.runtime.requireBearerToken(),
-        origin: "https://x.com",
-        referer: "https://x.com/",
+        origin: identity.origin,
+        referer: identity.referer,
         "x-twitter-active-user": "yes",
         "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
+        ...identity.extraHeaders,
       },
       req.headers,
     );
@@ -142,14 +144,16 @@ export class VirtualTwitterTransport implements TwitterTransport {
       throw new TwitterAuthError(`Request requires authentication: ${req.method} ${req.url}`);
     }
 
+    const identity = this.runtime.identity;
     const headers = mergeHeaders(
       {
         accept: "*/*",
         authorization: this.runtime.requireBearerToken(),
-        origin: "https://x.com",
-        referer: "https://x.com/",
+        origin: identity.origin,
+        referer: identity.referer,
         "x-twitter-active-user": "yes",
         "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
+        ...identity.extraHeaders,
       },
       req.headers,
     );

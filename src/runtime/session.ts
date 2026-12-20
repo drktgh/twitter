@@ -13,6 +13,11 @@ import {
   type VirtualSession,
 } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
+import {
+  resolveClientIdentity,
+  type ResolvedClientIdentity,
+  type TlsTransportPreference,
+} from "./identities.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
 const DEFAULT_BLOCKED_BOOT_PATTERNS = [
@@ -50,6 +55,8 @@ export function resolveDefaultBridgeBinary(): string | undefined {
 
 export interface VirtualRuntimeOptions {
   readonly browser: BrowserPreset;
+  readonly identity?: ResolvedClientIdentity;
+  readonly tlsProfile?: TlsTransportPreference;
   readonly cacheDir?: string;
   readonly bridgeBinaryPath?: string;
   readonly proxyUrl?: string;
@@ -130,6 +137,22 @@ export class VirtualRuntime implements AsyncDisposable {
     return this.options.timeoutMs;
   }
 
+  get identity(): ResolvedClientIdentity {
+    return this.options.identity ?? resolveClientIdentity("web");
+  }
+
+  get browser(): BrowserPreset {
+    return this.options.browser;
+  }
+
+  get tlsProfile(): TlsTransportPreference {
+    return this.options.tlsProfile ?? "auto";
+  }
+
+  get resolvedBridgeBinaryPath(): string | null {
+    return this.options.bridgeBinaryPath ?? resolveDefaultBridgeBinary() ?? null;
+  }
+
   /** Clear the cached guest token so the next request re-activates a fresh one. */
   invalidateGuestToken(): void {
     this.guestToken = null;
@@ -161,10 +184,11 @@ export class VirtualRuntime implements AsyncDisposable {
       ...this.options.profileOverrides,
     };
 
+    const identity = this.identity;
     const session = await createVirtual({
       browser: this.options.browser,
       profile: "stealth",
-      origin: "https://x.com",
+      origin: identity.origin,
       defaultNetworkMode: this.options.replayHar ? "replay" : "passthrough",
       ...(this.options.cacheDir ? { cacheDir: resolve(this.options.cacheDir) } : {}),
       ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
@@ -194,7 +218,7 @@ export class VirtualRuntime implements AsyncDisposable {
       await session.importState(initialState);
     }
 
-    await session.goto("https://x.com");
+    await session.goto(identity.origin);
     const tx = await createTxIdGenerator(session);
     await this.settleHydration(session);
 

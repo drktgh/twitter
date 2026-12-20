@@ -19,6 +19,12 @@ export {
 } from "./catalog.ts";
 
 export {
+  generateCatalogTypes,
+  generateCatalogTypesToFile,
+  type CatalogCodegenOptions,
+} from "./codegen.ts";
+
+export {
   extractFeatureSwitchDefaults,
   flattenFeatureFlags,
   loadFeatureFlagsFile,
