@@ -274,6 +274,8 @@ export interface TwitterClientOptions {
   readonly featureFlags?: Readonly<Record<string, unknown>>;
   /** Custom transport implementation (useful for unit tests without spawning V8). */
   readonly transport?: TwitterTransport;
+  /** Optional wrapper applied around the resolved transport (e.g. Arena guard/recorder). */
+  readonly transportWrapper?: (transport: TwitterTransport) => TwitterTransport;
 }
 
 /** Shared pagination options for timeline and list endpoints. */

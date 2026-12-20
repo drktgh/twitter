@@ -1,5 +1,17 @@
 import { TwitterApiError } from "../errors.ts";
-import type { ArenaScenario } from "./runner.ts";
+import type { ArenaAccountHandle, ArenaContext, ArenaScenario } from "./runner.ts";
+
+function pickPrimaryPublic(ctx: ArenaContext): ArenaAccountHandle {
+  return ctx.publicAccounts[0] ?? ctx.requireAccount("A");
+}
+
+function pickPeer(ctx: ArenaContext, primary: ArenaAccountHandle): ArenaAccountHandle | null {
+  return (
+    ctx.publicAccounts.find((h) => h.slot !== primary.slot) ??
+    Object.values(ctx.accounts).find((h): h is ArenaAccountHandle => Boolean(h && h.slot !== primary.slot)) ??
+    null
+  );
+}
 
 // Valid 1x1 transparent PNG used solely for safe Arena media-upload verification.
 const TINY_PNG = new Uint8Array([
@@ -104,11 +116,12 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
         mutates: true,
         requiredSlots: ["A"],
         async run(ctx) {
-          const a = ctx.requireAccount("A");
+          const a = pickPrimaryPublic(ctx);
           const created = await a.client.tweets.create(`[arena ${nonce()}] lifecycle smoke test`);
           if (created?.id) {
             ctx.guard.registerOwnedTweet(created.id);
             ctx.state.tweetId = created.id;
+            ctx.state.primarySlot = a.slot;
             ctx.registerCleanup(async () => {
               await a.client.tweets.delete(created.id);
             });
@@ -127,8 +140,9 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
         async run(ctx) {
           const tweetId = typeof ctx.state.tweetId === "string" ? ctx.state.tweetId : null;
           if (!tweetId) return;
-          const a = ctx.requireAccount("A");
-          const b = ctx.requireAccount("B");
+          const a = pickPrimaryPublic(ctx);
+          const b = pickPeer(ctx, a);
+          if (!b) return;
           await b.client.tweets.like(tweetId);
           await b.client.tweets.unlike(tweetId);
           await b.client.tweets.retweet(tweetId);
@@ -208,10 +222,10 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
         mutates: true,
         requiredSlots: ["A", "B"],
         async run(ctx) {
-          const a = ctx.requireAccount("A");
-          const b = ctx.requireAccount("B");
-          if (!a.userId) return;
-          ctx.guard.assertAllowedUser(a.userId, "S3 mute A");
+          const a = pickPrimaryPublic(ctx);
+          const b = pickPeer(ctx, a);
+          if (!b || !a.userId) return;
+          ctx.guard.assertAllowedUser(a.userId, "S3 mute primary");
           await b.client.users.mute(a.userId);
           ctx.registerCleanup(async () => {
             await b.client.users.unmute(a.userId);
@@ -219,14 +233,90 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
         },
       },
       {
+        name: "private-account-protected-clash",
+        mutates: true,
+        async run(ctx) {
+          const priv = ctx.privateAccount;
+          const pub = ctx.publicAccounts[0];
+          if (!priv || !pub || !priv.userId) return;
+
+          const lookup = await pub.client.users.getByUsername(priv.username);
+          const alreadyFollowing = lookup?.relationship.following === true;
+          const alreadyRequested = lookup?.relationship.followRequestSent === true;
+          if (!alreadyFollowing && !alreadyRequested) {
+            ctx.guard.assertAllowedUser(priv.userId, "S3 follow request private account");
+            await pub.client.users.follow(priv.userId).catch(() => null);
+            ctx.registerCleanup(async () => {
+              await pub.client.users.cancelFollowRequest(priv.userId).catch(() => null);
+            });
+          }
+
+          const protectedTweet = await priv.client.tweets.create(`[arena ${nonce()}] protected clash`);
+          if (protectedTweet?.id) {
+            ctx.guard.registerOwnedTweet(protectedTweet.id);
+            ctx.registerCleanup(async () => {
+              await priv.client.tweets.delete(protectedTweet.id);
+            });
+
+            const tweetForCheck = {
+              ...protectedTweet,
+              author: protectedTweet.author
+                ? { ...protectedTweet.author, protected: true }
+                : {
+                    id: priv.userId,
+                    username: priv.username,
+                    name: priv.username,
+                    description: "",
+                    location: null,
+                    url: null,
+                    avatarUrl: null,
+                    avatarOriginalUrl: null,
+                    bannerUrl: null,
+                    createdAt: null,
+                    verified: false,
+                    isBlueVerified: false,
+                    verifiedType: null,
+                    protected: true,
+                    stats: { followers: 0, following: 0, tweets: 0, likes: 0, media: 0, listed: 0 },
+                    relationship: {
+                      following: false,
+                      followedBy: false,
+                      blocking: false,
+                      blockedBy: false,
+                      muting: false,
+                      followRequestSent: false,
+                    },
+                    raw: {},
+                  },
+            };
+            const quoteCheck = await pub.client.authority.canPerform(tweetForCheck, "QuoteTweet");
+            if (quoteCheck.allowed || !quoteCheck.reasons.includes("author_is_protected")) {
+              throw new Error("Expected protected author QuoteTweet preflight check to deny");
+            }
+
+            // Capture real protected-tweet bookmark / view behavior (e.g. code 406 / 179).
+            await pub.client.bookmarks.add(protectedTweet.id).catch((err) => {
+              if (err instanceof TwitterApiError) {
+                ctx.state.protectedBookmarkErrorCode = err.primaryCode;
+              }
+            });
+            await pub.client.tweets.get(protectedTweet.id).catch((err) => {
+              if (err instanceof TwitterApiError) {
+                ctx.state.protectedViewErrorCode = err.primaryCode;
+              }
+            });
+          }
+        },
+      },
+      {
         name: "block-clash-within-group",
         mutates: true,
         requiredSlots: ["A", "C"],
         async run(ctx) {
-          const a = ctx.requireAccount("A");
-          const c = ctx.requireAccount("C");
-          if (!a.userId) return;
-          ctx.guard.assertAllowedUser(a.userId, "S3 block A");
+          const a = pickPrimaryPublic(ctx);
+          const c = pickPeer(ctx, a);
+          if (!c || !a.userId) return;
+          ctx.guard.assertAllowedUser(a.userId, "S3 block primary");
           await c.client.users.block(a.userId);
           ctx.registerCleanup(async () => {
             await c.client.users.unblock(a.userId);
@@ -280,8 +370,9 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
         mutates: true,
         requiredSlots: ["A", "B"],
         async run(ctx) {
-          const a = ctx.requireAccount("A");
-          const b = ctx.requireAccount("B");
+          const a = pickPrimaryPublic(ctx);
+          const b = pickPeer(ctx, a);
+          if (!b) return;
           const list = await a.client.lists.create(`arena-${nonce()}`, {
             isPrivate: true,
             description: "Arena group test list",
@@ -292,7 +383,7 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
               await a.client.lists.delete(list.id);
             });
             if (b.userId) {
-              ctx.guard.assertAllowedUser(b.userId, "S4 list add B");
+              ctx.guard.assertAllowedUser(b.userId, "S4 list add peer");
               await a.client.lists.addMember(list.id, b.userId);
               await a.client.lists.members(list.id);
               await a.client.lists.removeMember(list.id, b.userId);

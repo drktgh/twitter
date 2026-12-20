@@ -330,12 +330,13 @@ export class TwitterClient implements AsyncDisposable {
       options.featureFlagsPath ?? `${this.cacheDir}/x-feature-flags.json`,
     );
 
+    let baseTransport: TwitterTransport;
     if (prebuiltRuntime) {
       this.runtime = prebuiltRuntime;
-      this.transport = new VirtualTwitterTransport(prebuiltRuntime);
+      baseTransport = new VirtualTwitterTransport(prebuiltRuntime);
     } else if (options.transport) {
       this.runtime = null;
-      this.transport = options.transport;
+      baseTransport = options.transport;
     } else {
       const timezone =
         options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
@@ -360,8 +361,11 @@ export class TwitterClient implements AsyncDisposable {
         timeoutMs: options.timeoutMs ?? 30_000,
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
       });
-      this.transport = new VirtualTwitterTransport(this.runtime);
+      baseTransport = new VirtualTwitterTransport(this.runtime);
     }
+    this.transport = options.transportWrapper
+      ? options.transportWrapper(baseTransport)
+      : baseTransport;
 
     if (options.catalog) {
       this.catalogIndex = new CatalogIndex(options.catalog, { cacheDir: this.cacheDir });

@@ -33,10 +33,13 @@ export interface ArenaAccountHandle {
   readonly client: TwitterClient;
   readonly standing: ViewerStanding | null;
   readonly isPremium: boolean;
+  readonly isProtected: boolean;
 }
 
 export interface ArenaContext {
   readonly accounts: Readonly<Partial<Record<ArenaSlot, ArenaAccountHandle>>>;
+  readonly privateAccount: ArenaAccountHandle | null;
+  readonly publicAccounts: readonly ArenaAccountHandle[];
   readonly guard: ArenaGroupGuard;
   readonly recorder: FlightRecorder;
   readonly freeAccountsOnly: boolean;
@@ -96,6 +99,7 @@ export interface ArenaRunReport {
     readonly username: string;
     readonly userId: string;
     readonly isPremium: boolean;
+    readonly isProtected: boolean;
   }[];
   readonly scenarios: readonly ArenaScenarioResult[];
   readonly totalExchanges: number;
@@ -202,16 +206,18 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   try {
     for (const acc of options.accounts) {
       let baseClient: TwitterClient;
-      let baseTransport: TwitterTransport;
+      const wrapTransport = (t: TwitterTransport): TwitterTransport =>
+        wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard);
       if (acc.transport) {
-        baseTransport = wrapGuardedTransport(wrapRecordingTransport(acc.transport, recorder, acc.slot), guard);
         baseClient = new TwitterClient({
-          transport: baseTransport,
+          transport: acc.transport,
+          transportWrapper: wrapTransport,
           ...(options.catalog ? { catalog: options.catalog } : {}),
         });
       } else {
         baseClient = new TwitterClient({
           cacheDir: ".cache",
+          transportWrapper: wrapTransport,
           ...(options.catalog ? { catalog: options.catalog } : {}),
         });
         const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
@@ -230,17 +236,20 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
       let standing: ViewerStanding | null = null;
       let userId = "";
       let isPremium = false;
+      let isProtected = false;
 
       if (!dryRun) {
         try {
           standing = await baseClient.authority.viewer();
           userId = standing.userId ?? "";
           isPremium = standing.entitlements.isAnyPremiumSubscriber;
+          isProtected = standing.isProtected;
         } catch {
           // Fallback to users.getByUsername if viewerQuery fails in limited fixtures.
           try {
             const u = await baseClient.users.getByUsername(acc.username);
             userId = u?.id ?? "";
+            isProtected = u?.protected === true;
           } catch {
             userId = "";
           }
@@ -258,8 +267,13 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
         client: baseClient,
         standing,
         isPremium,
+        isProtected,
       };
     }
+
+    const allHandles = Object.values(handles).filter((h): h is ArenaAccountHandle => Boolean(h));
+    const privateAccount = allHandles.find((h) => h.isProtected) ?? null;
+    const publicAccounts = allHandles.filter((h) => !h.isProtected);
 
     const filterSet =
       options.suiteFilter && options.suiteFilter.length > 0
@@ -283,6 +297,8 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
 
       const ctx: ArenaContext = {
         accounts: handles,
+        privateAccount,
+        publicAccounts,
         guard,
         recorder,
         freeAccountsOnly,
@@ -387,14 +403,13 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
     const report: ArenaRunReport = {
       generatedAt: new Date().toISOString(),
       arenaDir,
-      accounts: Object.values(handles)
-        .filter((h): h is ArenaAccountHandle => Boolean(h))
-        .map((h) => ({
-          slot: h.slot,
-          username: h.username,
-          userId: h.userId,
-          isPremium: h.isPremium,
-        })),
+      accounts: allHandles.map((h) => ({
+        slot: h.slot,
+        username: h.username,
+        userId: h.userId,
+        isPremium: h.isPremium,
+        isProtected: h.isProtected,
+      })),
       scenarios: scenarioResults,
       totalExchanges: recorder.exchanges.length,
       summary: { passed, failed, skipped },

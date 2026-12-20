@@ -300,7 +300,11 @@ describe("runArena (4 mock free accounts)", () => {
   test("executes S1–S7, skips paid steps cleanly, runs cleanup, and records captures", async () => {
     const dir = mkdtempSync(join(tmpdir(), "arena-run-"));
     let createdTweetSeq = 1000;
-    const makeMockTransport = (slotId: string, handle: string): TwitterTransport => ({
+    const makeMockTransport = (
+      slotId: string,
+      handle: string,
+      isProtected = false,
+    ): TwitterTransport => ({
       isAuthenticated: true,
       async request(req) {
         if (req.url.includes("viewerQuery")) {
@@ -315,7 +319,11 @@ describe("runArena (4 mock free accounts)", () => {
                 viewer_v2: {
                   claims: [],
                   user_results: {
-                    result: { rest_id: slotId, core: { screen_name: handle } },
+                    result: {
+                      rest_id: slotId,
+                      core: { screen_name: handle },
+                      privacy: { protected: isProtected },
+                    },
                   },
                 },
               },
@@ -398,10 +406,18 @@ describe("runArena (4 mock free accounts)", () => {
         accounts: [
           { slot: "A", username: "platfurm_", transport: makeMockTransport("101", "platfurm_") },
           { slot: "B", username: "wikifigures", transport: makeMockTransport("102", "wikifigures") },
-          { slot: "C", username: "drktgh", transport: makeMockTransport("103", "drktgh") },
+          { slot: "C", username: "drktgh", transport: makeMockTransport("103", "drktgh", true) },
           { slot: "D", username: "dorktigaah", transport: makeMockTransport("104", "dorktigaah") },
         ],
       });
+
+      expect(report.accounts.find((a) => a.slot === "C")?.isProtected).toBe(true);
+      expect(report.accounts.find((a) => a.slot === "A")?.isProtected).toBe(false);
+
+      const s3 = report.scenarios.find((s) => s.id === "S3");
+      expect(s3?.steps.find((st) => st.step === "private-account-protected-clash")?.status).toBe(
+        "passed",
+      );
 
       const s2 = report.scenarios.find((s) => s.id === "S2");
       const paidSteps = s2?.steps.filter((st) => st.status === "skipped_requires_subscription") ?? [];
