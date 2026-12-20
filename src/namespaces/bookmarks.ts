@@ -8,8 +8,14 @@ export interface BookmarksNamespace {
   search(query: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   add(tweetId: string): Promise<unknown>;
   remove(tweetId: string): Promise<unknown>;
+  folders(options?: { readonly cursor?: string }): Promise<unknown>;
+  folderTweets(folderId: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  addToFolder(folderId: string, tweetId: string): Promise<unknown>;
+  removeFromFolder(folderId: string, tweetId: string): Promise<unknown>;
   createFolder(name: string): Promise<unknown>;
+  renameFolder(folderId: string, name: string): Promise<unknown>;
   deleteFolder(folderId: string): Promise<unknown>;
+  clearAll(): Promise<unknown>;
 }
 
 export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
@@ -57,6 +63,43 @@ export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
       });
     },
 
+    folders(options = {}) {
+      return core.graphql(["bookmarkFolderPagesQuery", "bookmarksAddToFolderFoldersQuery"], {
+        requireAuth: true,
+        variables: options.cursor ? { cursor: options.cursor } : {},
+      });
+    },
+
+    async folderTweets(folderId, options = {}) {
+      const raw = await core.graphql("bookmarkCollectionQuery", {
+        requireAuth: true,
+        variables: {
+          bookmarkCollectionId: folderId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    addToFolder(folderId, tweetId) {
+      return core.graphql("bookmarksAddToFolderPutMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { folderId, tweetId },
+      });
+    },
+
+    removeFromFolder(folderId, tweetId) {
+      return core.graphql("bookmarksAddToFolderRemoveMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { folderId, tweetId },
+      });
+    },
+
     createFolder(name) {
       return core.graphql(["bookmarksCreateFolderModalMutation", "BookmarkFolderCreate"], {
         method: "POST",
@@ -65,11 +108,27 @@ export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
       });
     },
 
+    renameFolder(folderId, name) {
+      return core.graphql("bookmarksFolderModalsEditMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { bookmarkCollectionId: folderId, name },
+      });
+    },
+
     deleteFolder(folderId) {
       return core.graphql(["bookmarksFolderModalsDeleteMutation", "BookmarkFolderDelete"], {
         method: "POST",
         requireAuth: true,
-        variables: { bookmark_collection_id: folderId, folderId },
+        variables: { bookmarkCollectionId: folderId, bookmark_collection_id: folderId, folderId },
+      });
+    },
+
+    clearAll() {
+      return core.graphql("historyClearMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: {},
       });
     },
   };

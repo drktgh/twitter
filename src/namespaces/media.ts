@@ -9,9 +9,25 @@ const DEFAULT_VIDEO_CHUNK_SIZE = 5 * 1024 * 1024;
 const DEFAULT_MAX_RETRIES = 2;
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
+export interface MediaSubtitleEntry {
+  readonly media_id: string;
+  readonly language_code: string;
+  readonly display_name: string;
+}
+
 export interface MediaNamespace {
   upload(data: Uint8Array | ArrayBuffer, options: MediaUploadOptions): Promise<MediaUploadResult>;
+  uploadFromUrl(
+    sourceUrl: string,
+    options?: Omit<MediaUploadOptions, "mimeType"> & { readonly mimeType?: string },
+  ): Promise<MediaUploadResult>;
   setAltText(mediaId: string, altText: string): Promise<unknown>;
+  addSubtitles(
+    mediaId: string,
+    mediaCategory: string,
+    subtitles: readonly MediaSubtitleEntry[],
+  ): Promise<unknown>;
+  deleteMediaTags(tweetId: string): Promise<unknown>;
 }
 
 function inferCategory(mimeType: string): NonNullable<MediaUploadOptions["category"]> {
@@ -33,7 +49,11 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
     const onAbort = (): void => {
       clearTimeout(timer);
       const reason = signal?.reason;
-      reject(reason instanceof Error ? reason : new Error(typeof reason === "string" ? reason : "Media upload aborted"));
+      reject(
+        reason instanceof Error
+          ? reason
+          : new Error(typeof reason === "string" ? reason : "Media upload aborted"),
+      );
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -58,8 +78,7 @@ async function withRetries<T>(
       if (!retryable || attempt >= maxRetries) {
         throw err;
       }
-      const backoffMs =
-        err.rateLimit?.retryAfterMs ?? Math.min(5_000, 300 * 2 ** attempt);
+      const backoffMs = err.rateLimit?.retryAfterMs ?? Math.min(5_000, 300 * 2 ** attempt);
       attempt += 1;
       await sleepAbortable(Math.max(50, backoffMs), signal);
     }
@@ -205,6 +224,21 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       };
     },
 
+    async uploadFromUrl(sourceUrl, options = {}) {
+      throwIfAborted(options.signal);
+      const resp = await fetch(sourceUrl, { signal: options.signal });
+      if (!resp.ok) {
+        throw new TwitterApiError(`Failed to download media from ${sourceUrl} (HTTP ${resp.status})`, {
+          status: resp.status,
+          url: sourceUrl,
+        });
+      }
+      const headerMime = resp.headers.get("content-type")?.split(";")[0]?.trim();
+      const mimeType = options.mimeType ?? (headerMime || "application/octet-stream");
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      return ns.upload(bytes, { ...options, mimeType });
+    },
+
     setAltText(mediaId, altText) {
       return core.rest("/1.1/media/metadata/create.json", {
         method: "POST",
@@ -214,6 +248,28 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
           media_id: mediaId,
           alt_text: { text: altText },
         },
+      });
+    },
+
+    addSubtitles(mediaId, mediaCategory, subtitles) {
+      return core.rest("/1.1/media/subtitles/create.json", {
+        method: "POST",
+        contentType: "json",
+        requireAuth: true,
+        body: {
+          media_id: mediaId,
+          media_category: mediaCategory,
+          subtitle_info: { subtitles },
+        },
+      });
+    },
+
+    deleteMediaTags(tweetId) {
+      return core.rest("/1.1/media/media_tags/delete.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { tweet_id: tweetId },
       });
     },
   };

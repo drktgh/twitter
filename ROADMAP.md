@@ -44,12 +44,12 @@ Fix every verified bug and silent misbehavior uncovered in [RESEARCH.md](RESEARC
 
 Close every remaining live `x-web` op inside the shipped namespaces:
 
-- [ ] **`tweets`:** Polls (`caps.x.com/v2/cards/create.json`), GIF picker/attachment, `pin`/`unpin` (`pinTweetMutation`), `highlight`/`undo`, `hideReply`/`unhideReply` + `hiddenRepliesModeratedTimelineQuery`, `editHistory` (`tweetEditHistoryQuery`), `updateConversationControl`, quotes via `SearchByRawQuery` (`quoted_tweet_id:<id>`), `leaveConversationMutation`, label appeals.
-- [ ] **`users`:** Batch `getByIds` (`UsersByRestIds`), `about` (`AboutAccountQuery`), `extendedProfile`, parody labels (`AccountParody*`), `articles` (`UserArticlesTweets`), `originals`, `reposts`, `live`, `superFollowTweets`, `verifiedFollowers`, `followersYouFollow`, follow requests (`accept`/`deny`/`cancel`/`removeFollower`), avatar & banner upload, muted keywords & advanced filters CRUD.
-- [ ] **`lists`:** `addMember` (`ListMemberAdd`), `tweets` (`ListTimeline`), `subscribers` (`listSubscribersQuery`), `owned`/`memberships`/`discover`/`search`, `pin`/`unpin`, banner upload/delete.
-- [ ] **`bookmarks`:** Full folder CRUD (`bookmarkFolderPagesQuery`, `bookmarkCollectionQuery`, `bookmarksAddToFolder{Put,Remove}Mutation`, `bookmarksFolderModalsEditMutation`) and `clearAll` (`historyClearMutation`).
-- [ ] **`timelines` & `search`:** `pinnedTimelines`, `immersiveTimeline`, `feedbackContextApplyMutation`, GraphQL `globalSearchTypeaheadQuery` (cashtags), `mentionTypeaheadQuery`, `hashtagTypeaheadQuery`, search safety (`strato` columns).
-- [ ] **`notifications` & `media`:** `notificationDetailQuery`, `tweetNotificationsQuery`, `/2/badge_count/badge_count.json`, notification settings, `uploadFromUrl()`, subtitles (`/1.1/media/subtitles/create.json`), media tag deletion.
+- [x] **`tweets`:** Polls (`caps.x.com/v2/cards/create.json`), GIF picker/attachment, `pin`/`unpin` (`pinTweetMutation`), `highlight`/`undo`, `hideReply`/`unhideReply` + `hiddenRepliesModeratedTimelineQuery`, `editHistory` (`tweetEditHistoryQuery`), `updateConversationControl`, quotes via `SearchByRawQuery` (`quoted_tweet_id:<id>`), `leaveConversationMutation`, label appeals.
+- [x] **`users`:** Batch `getByIds` (`UsersByRestIds`), `about` (`AboutAccountQuery`), `extendedProfile`, parody labels (`AccountParody*`), `articles` (`UserArticlesTweets`), `originals`, `reposts`, `live`, `superFollowTweets`, `verifiedFollowers`, `followersYouFollow`, follow requests (`accept`/`deny`/`cancel`/`removeFollower`), avatar & banner upload, muted keywords & advanced filters CRUD.
+- [x] **`lists`:** `addMember` (`ListMemberAdd`), `tweets` (`ListTimeline`), `subscribers` (`listSubscribersQuery`), `owned`/`memberships`/`discover`/`search`, `pin`/`unpin`, banner upload/delete.
+- [x] **`bookmarks`:** Full folder CRUD (`bookmarkFolderPagesQuery`, `bookmarkCollectionQuery`, `bookmarksAddToFolder{Put,Remove}Mutation`, `bookmarksFolderModalsEditMutation`) and `clearAll` (`historyClearMutation`).
+- [x] **`timelines` & `search`:** `pinnedTimelines`, `immersiveTimeline`, `feedbackContextApplyMutation`, GraphQL `globalSearchTypeaheadQuery` (cashtags), `mentionTypeaheadQuery`, `hashtagTypeaheadQuery`, search safety (`strato` columns).
+- [x] **`notifications` & `media`:** `notificationDetailQuery`, `tweetNotificationsQuery`, `/2/badge_count/badge_count.json`, notification settings, `uploadFromUrl()`, subtitles (`/1.1/media/subtitles/create.json`), media tag deletion.
 
 ---
 

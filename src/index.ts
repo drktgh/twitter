@@ -96,7 +96,7 @@ export type {
 export type { AccountNamespace } from "./namespaces/account.ts";
 export type { BookmarksNamespace } from "./namespaces/bookmarks.ts";
 export type { ListsNamespace, ListUpdateOptions } from "./namespaces/lists.ts";
-export type { MediaNamespace } from "./namespaces/media.ts";
+export type { MediaNamespace, MediaSubtitleEntry } from "./namespaces/media.ts";
 export type {
   NotificationTimelineType,
   NotificationsNamespace,
@@ -112,6 +112,7 @@ export type { TrendsNamespace } from "./namespaces/trends.ts";
 export type {
   TweetCreateOptions,
   TweetDisclosureUpdateOptions,
+  TweetPollOptions,
   TweetThreadItem,
   TweetsNamespace,
 } from "./namespaces/tweets.ts";

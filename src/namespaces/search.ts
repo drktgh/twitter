@@ -18,6 +18,14 @@ export interface SearchNamespace {
   /** Search user profiles (`product: "People"`). */
   users(query: string, options?: SearchUsersOptions): Promise<TimelinePage<User>>;
   typeahead(query: string, options?: { readonly resultType?: string }): Promise<unknown>;
+  globalTypeahead(
+    query: string,
+    options?: { readonly withCashtag?: boolean; readonly cashtagQuery?: string },
+  ): Promise<unknown>;
+  mentionTypeahead(query: string, options?: { readonly count?: number }): Promise<unknown>;
+  hashtagTypeahead(query: string, options?: { readonly count?: number }): Promise<unknown>;
+  getSafety(userId: string): Promise<unknown>;
+  updateSafety(userId: string, settings: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
 
 export function createSearchNamespace(core: ClientCore): SearchNamespace {
@@ -62,6 +70,42 @@ export function createSearchNamespace(core: ClientCore): SearchNamespace {
           include_ext_profile_image_shape: 1,
         },
       });
+    },
+
+    globalTypeahead(query, options = {}) {
+      return core.graphql("globalSearchTypeaheadQuery", {
+        variables: {
+          query,
+          withCashtag: options.withCashtag ?? true,
+          cashtagQuery: options.cashtagQuery ?? query,
+        },
+      });
+    },
+
+    mentionTypeahead(query, options = {}) {
+      return core.graphql("mentionTypeaheadQuery", {
+        variables: { query, count: options.count ?? 10 },
+      });
+    },
+
+    hashtagTypeahead(query, options = {}) {
+      return core.graphql("hashtagTypeaheadQuery", {
+        variables: { query, count: options.count ?? 10 },
+      });
+    },
+
+    getSafety(userId) {
+      return core.rest(
+        `/1.1/strato/column/User/${encodeURIComponent(userId)}/search/searchSafetyReadonly`,
+        { method: "GET", requireAuth: true },
+      );
+    },
+
+    updateSafety(userId, settings) {
+      return core.rest(
+        `/1.1/strato/column/User/${encodeURIComponent(userId)}/search/searchSafety`,
+        { method: "POST", contentType: "json", requireAuth: true, body: settings },
+      );
     },
   };
 }

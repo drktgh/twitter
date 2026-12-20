@@ -13,6 +13,15 @@ export interface HomeTimelineOptions extends PageOptions {
 export interface TimelinesNamespace {
   home(options?: HomeTimelineOptions): Promise<TimelinePage<Tweet>>;
   homeLatest(options?: HomeTimelineOptions): Promise<TimelinePage<Tweet>>;
+  pinned(): Promise<unknown>;
+  updatePinned(pinnedTimelineItems: readonly unknown[]): Promise<unknown>;
+  immersive(
+    options?: PageOptions & { readonly pageName?: string; readonly pinnedTweetId?: string },
+  ): Promise<TimelinePage<Tweet>>;
+  applyFeedback(
+    encodedFeedbackRequest: string,
+    options?: { readonly undo?: boolean },
+  ): Promise<unknown>;
 }
 
 export function createTimelinesNamespace(core: ClientCore): TimelinesNamespace {
@@ -48,6 +57,43 @@ export function createTimelinesNamespace(core: ClientCore): TimelinesNamespace {
         providers: options.providers,
       });
       return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    pinned() {
+      return core.graphql("pinnedTimelinesQuery", { requireAuth: true });
+    },
+
+    updatePinned(pinnedTimelineItems) {
+      return core.graphql("pinnedTimelinesManagementSheetUpdateMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { pinnedTimelineItems },
+      });
+    },
+
+    async immersive(options = {}) {
+      const raw = await core.graphql("immersiveTimelineQuery", {
+        requireAuth: true,
+        variables: {
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...(options.pageName ? { pageName: options.pageName } : {}),
+          ...(options.pinnedTweetId ? { pinnedTweetId: options.pinnedTweetId } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    applyFeedback(encodedFeedbackRequest, options = {}) {
+      return core.graphql("feedbackContextApplyMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: {
+          encodedFeedbackRequest,
+          undo: options.undo ?? false,
+        },
+      });
     },
   };
 }

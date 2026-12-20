@@ -1,5 +1,6 @@
 import { parseTimeline, parseUser, parseUserTimeline } from "../models/parsers.ts";
 import type { TimelinePage, Tweet, User } from "../models/types.ts";
+import { bytesToBase64 } from "../runtime/transport.ts";
 import type { PageOptions } from "../types.ts";
 import { getPath, type ClientCore } from "./index.ts";
 
@@ -13,6 +14,14 @@ export interface UsersNamespace {
     userId: string,
     options?: { readonly providers?: Readonly<Record<string, unknown>> },
   ): Promise<User | null>;
+  getByIds(
+    userIds: readonly string[],
+    options?: { readonly providers?: Readonly<Record<string, unknown>> },
+  ): Promise<readonly User[]>;
+  about(username: string): Promise<unknown>;
+  extendedProfile(): Promise<unknown>;
+  parodyLabel(): Promise<unknown>;
+  setParodyLabel(label: string): Promise<unknown>;
   /** Resolve a `@username` or numeric user ID to a numeric user ID (cached bidirectionally). */
   resolveUserId(usernameOrId: string): Promise<string | null>;
   /** Resolve a numeric user ID or `@username` to a lowercase screen name (cached bidirectionally). */
@@ -21,6 +30,14 @@ export interface UsersNamespace {
     username: string,
     options?: PageOptions & { readonly sortByMostLiked?: boolean },
   ): Promise<TimelinePage<Tweet>>;
+  articles(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  originals(
+    username: string,
+    options?: PageOptions & { readonly sortByMostLiked?: boolean },
+  ): Promise<TimelinePage<Tweet>>;
+  reposts(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  live(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  superFollowTweets(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   replies(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   highlights(
     username: string,
@@ -30,13 +47,39 @@ export interface UsersNamespace {
   videos(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   likes(userIdOrUsername: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   followers(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
+  verifiedFollowers(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
+  followersYouFollow(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
   following(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
+  acceptFollowRequest(userId: string): Promise<unknown>;
+  denyFollowRequest(userId: string): Promise<unknown>;
+  cancelFollowRequest(userId: string): Promise<unknown>;
+  removeFollower(targetUserId: string): Promise<unknown>;
   follow(userId: string): Promise<User | null>;
   unfollow(userId: string): Promise<User | null>;
   block(userId: string): Promise<User | null>;
   unblock(userId: string): Promise<User | null>;
   mute(userId: string): Promise<User | null>;
   unmute(userId: string): Promise<User | null>;
+  updateAvatar(mediaOrBase64: Uint8Array | string): Promise<User | null>;
+  updateBanner(mediaOrBase64: Uint8Array | string): Promise<unknown>;
+  mutedKeywords(): Promise<unknown>;
+  createMutedKeyword(
+    keyword: string,
+    options?: {
+      readonly muteSurfaces?: string;
+      readonly muteOptions?: string;
+      readonly durationMs?: number;
+    },
+  ): Promise<unknown>;
+  updateMutedKeyword(
+    id: string,
+    options: Readonly<Record<string, string | number | boolean>>,
+  ): Promise<unknown>;
+  deleteMutedKeyword(ids: string | readonly string[]): Promise<unknown>;
+  advancedMuteFilters(): Promise<unknown>;
+  updateAdvancedMuteFilters(
+    params: Readonly<Record<string, string | number | boolean>>,
+  ): Promise<unknown>;
 }
 
 function cleanHandle(username: string): string {
@@ -173,6 +216,45 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       return cacheUser(parsed);
     },
 
+    async getByIds(userIds, options) {
+      if (userIds.length === 0) return [];
+      const raw = await core.graphql("UsersByRestIds", {
+        variables: { userIds: [...userIds] },
+        providers: options?.providers,
+      });
+      const list = getPath(raw, "data", "users") ?? getPath(raw, "data", "user_results_by_rest_ids");
+      if (!Array.isArray(list)) return [];
+      const out: User[] = [];
+      for (const entry of list) {
+        const node = getPath(entry, "result") ?? entry;
+        const user = cacheUser(parseUser(node));
+        if (user) out.push(user);
+      }
+      return out;
+    },
+
+    about(username) {
+      return core.graphql("AboutAccountQuery", {
+        variables: { screenName: cleanHandle(username) },
+      });
+    },
+
+    extendedProfile() {
+      return core.graphql("userExtendedProfileQuery", { requireAuth: true });
+    },
+
+    parodyLabel() {
+      return core.graphql("AccountParodyRadioQuery", { requireAuth: true });
+    },
+
+    setParodyLabel(label) {
+      return core.graphql("AccountParodyUpdateLabelMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { parodyProfileLabel: label },
+      });
+    },
+
     async resolveUserId(usernameOrId) {
       const cleaned = cleanHandle(usernameOrId.trim());
       if (!cleaned) return null;
@@ -198,6 +280,29 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         ...options,
         sortByMostLiked: options.sortByMostLiked ?? false,
       });
+    },
+
+    articles(username, options = {}) {
+      return userTweets("UserArticlesTweets", username, options);
+    },
+
+    originals(username, options = {}) {
+      return userTweets("UserOriginalsTimeline", username, {
+        ...options,
+        sortByMostLiked: options.sortByMostLiked ?? false,
+      });
+    },
+
+    reposts(username, options = {}) {
+      return userTweets("UserRepostsTimeline", username, options);
+    },
+
+    live(username, options = {}) {
+      return userTweets("UserLiveTimeline", username, options);
+    },
+
+    superFollowTweets(username, options = {}) {
+      return userTweets("UserSuperFollowTweets", username, options);
     },
 
     replies(username, options = {}) {
@@ -249,6 +354,34 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       return cacheUserPage(parseUserTimeline(raw));
     },
 
+    async verifiedFollowers(username, options = {}) {
+      const raw = await core.graphql("verifiedFollowersQuery", {
+        requireAuth: true,
+        variables: {
+          screenName: cleanHandle(username),
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return cacheUserPage(parseUserTimeline(raw));
+    },
+
+    async followersYouFollow(username, options = {}) {
+      const raw = await core.graphql("followersYouFollowQuery", {
+        requireAuth: true,
+        variables: {
+          screenName: cleanHandle(username),
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return cacheUserPage(parseUserTimeline(raw));
+    },
+
     async following(username, options = {}) {
       const raw = await core.graphql(["followingQuery", "Following"], {
         requireAuth: true,
@@ -263,12 +396,122 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       return cacheUserPage(parseUserTimeline(raw));
     },
 
+    acceptFollowRequest(userId) {
+      return core.graphql("acceptFollowRequestMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { userId },
+      });
+    },
+
+    denyFollowRequest(userId) {
+      return core.graphql("denyFollowRequestMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { userId },
+      });
+    },
+
+    cancelFollowRequest(userId) {
+      return core.graphql("cancelFollowRequestMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { userId },
+      });
+    },
+
+    removeFollower(targetUserId) {
+      return core.graphql("removeFollowerMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { targetUserId },
+      });
+    },
+
     follow: (userId) => relationshipPost("/1.1/friendships/create.json", userId),
     unfollow: (userId) => relationshipPost("/1.1/friendships/destroy.json", userId),
     block: (userId) => relationshipPost("/1.1/blocks/create.json", userId),
     unblock: (userId) => relationshipPost("/1.1/blocks/destroy.json", userId),
     mute: (userId) => relationshipPost("/1.1/mutes/users/create.json", userId),
     unmute: (userId) => relationshipPost("/1.1/mutes/users/destroy.json", userId),
+
+    async updateAvatar(mediaOrBase64) {
+      const image =
+        typeof mediaOrBase64 === "string" ? mediaOrBase64 : bytesToBase64(mediaOrBase64);
+      const raw = await core.rest("/1.1/account/update_profile_image.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { image },
+      });
+      return cacheUser(parseUser(raw));
+    },
+
+    updateBanner(mediaOrBase64) {
+      const banner =
+        typeof mediaOrBase64 === "string" ? mediaOrBase64 : bytesToBase64(mediaOrBase64);
+      return core.rest("/1.1/account/update_profile_banner.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { banner },
+      });
+    },
+
+    mutedKeywords() {
+      return core.rest("/1.1/mutes/keywords/list.json", {
+        method: "GET",
+        requireAuth: true,
+      });
+    },
+
+    createMutedKeyword(keyword, options = {}) {
+      return core.rest("/1.1/mutes/keywords/create.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: {
+          keyword,
+          mute_surfaces: options.muteSurfaces ?? "notifications,home_timeline,tweet_replies",
+          ...(options.muteOptions ? { mute_options: options.muteOptions } : {}),
+          ...(options.durationMs !== undefined ? { duration: String(options.durationMs) } : {}),
+        },
+      });
+    },
+
+    updateMutedKeyword(id, options) {
+      return core.rest("/1.1/mutes/keywords/update.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { id, ...options },
+      });
+    },
+
+    deleteMutedKeyword(ids) {
+      return core.rest("/1.1/mutes/keywords/destroy.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { ids: Array.isArray(ids) ? ids.join(",") : ids },
+      });
+    },
+
+    advancedMuteFilters() {
+      return core.rest("/1.1/mutes/advanced_filters.json", {
+        method: "GET",
+        requireAuth: true,
+      });
+    },
+
+    updateAdvancedMuteFilters(params) {
+      return core.rest("/1.1/mutes/advanced_filters.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: params,
+      });
+    },
   };
 
   return ns;

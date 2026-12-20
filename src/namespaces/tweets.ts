@@ -1,3 +1,4 @@
+import { TwitterApiError } from "../errors.ts";
 import { parseTimeline, parseTweet, parseUserTimeline } from "../models/parsers.ts";
 import type {
   AiDetectionSource,
@@ -8,6 +9,11 @@ import type {
 } from "../models/types.ts";
 import type { PageOptions } from "../types.ts";
 import { getPath, type ClientCore } from "./index.ts";
+
+export interface TweetPollOptions {
+  readonly choices: readonly string[];
+  readonly durationMinutes?: number;
+}
 
 export interface TweetDisclosureUpdateOptions {
   readonly paidPartnership?: boolean;
@@ -27,6 +33,8 @@ export interface TweetCreateOptions {
   readonly paidPartnership?: boolean;
   readonly aiGenerated?: boolean;
   readonly aiDetectionSource?: AiDetectionSource;
+  readonly poll?: TweetPollOptions;
+  readonly cardUri?: string;
   readonly variables?: Readonly<Record<string, unknown>>;
   readonly providers?: Readonly<Record<string, unknown>>;
 }
@@ -54,6 +62,25 @@ export interface TweetsNamespace {
   unlike(tweetId: string): Promise<unknown>;
   retweet(tweetId: string): Promise<unknown>;
   unretweet(tweetId: string): Promise<unknown>;
+  pin(tweetId: string): Promise<unknown>;
+  unpin(tweetId: string): Promise<unknown>;
+  highlight(tweetId: string): Promise<unknown>;
+  unhighlight(tweetId: string): Promise<unknown>;
+  hideReply(tweetId: string): Promise<unknown>;
+  unhideReply(tweetId: string): Promise<unknown>;
+  hiddenReplies(rootTweetId: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  editHistory(tweetId: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  updateConversationControl(
+    tweetId: string,
+    mode: "ByInvitation" | "Community" | "Verified" | (string & {}) | null,
+  ): Promise<unknown>;
+  quotes(tweetId: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  leaveConversation(tweetId: string): Promise<unknown>;
+  appealLabel(postId: string, reason: string): Promise<unknown>;
+  searchGifs(
+    query: string,
+    options?: { readonly cursor?: string; readonly isSearch?: boolean },
+  ): Promise<unknown>;
   updateDisclosure(tweetId: string, options: TweetDisclosureUpdateOptions): Promise<unknown>;
   removeDisclosure(tweetId: string, options?: TweetDisclosureUpdateOptions): Promise<unknown>;
   approveBrandPartner(tweetId: string): Promise<unknown>;
@@ -89,7 +116,11 @@ function buildDisclosureFields(options: {
   return out;
 }
 
-function buildCreateVariables(text: string, options: TweetCreateOptions): Record<string, unknown> {
+function buildCreateVariables(
+  text: string,
+  options: TweetCreateOptions,
+  cardUri?: string,
+): Record<string, unknown> {
   const mediaEntities = (options.mediaIds ?? []).map((id) => ({
     media_id: id,
     tagged_users: [],
@@ -100,6 +131,7 @@ function buildCreateVariables(text: string, options: TweetCreateOptions): Record
       ? { aiGenerated: true, aiDetectionSource: options.aiDetectionSource }
       : {}),
   });
+  const resolvedCardUri = cardUri ?? options.cardUri;
   return {
     tweet_text: text,
     media: {
@@ -107,6 +139,7 @@ function buildCreateVariables(text: string, options: TweetCreateOptions): Record
       possibly_sensitive: options.sensitive ?? false,
     },
     semantic_annotation_ids: [],
+    ...(resolvedCardUri ? { card_uri: resolvedCardUri } : {}),
     ...(Object.keys(disclosureOpts).length > 0
       ? { content_disclosure_options: disclosureOpts }
       : {}),
@@ -125,6 +158,43 @@ function buildCreateVariables(text: string, options: TweetCreateOptions): Record
     ...(options.batch ? { batch_compose: options.batch } : {}),
     ...options.variables,
   };
+}
+
+async function createPollCard(core: ClientCore, poll: TweetPollOptions): Promise<string> {
+  const choices = poll.choices.slice(0, 4);
+  if (choices.length < 2) {
+    throw new TwitterApiError("Poll must contain between 2 and 4 choices", {
+      status: 400,
+      url: "https://caps.x.com/v2/cards/create.json",
+    });
+  }
+  const cardData: Record<string, string | number> = {
+    "twitter:card": `poll${choices.length}choice_text_only`,
+    "twitter:api:api:endpoint": "1",
+    "twitter:long:duration_minutes": poll.durationMinutes ?? 1440,
+  };
+  for (let i = 0; i < choices.length; i += 1) {
+    const label = choices[i];
+    if (label !== undefined) {
+      cardData[`twitter:string:choice${i + 1}_label`] = label;
+    }
+  }
+  const resp = await core.rest("/v2/cards/create.json", {
+    host: "https://caps.x.com",
+    method: "POST",
+    contentType: "form",
+    requireAuth: true,
+    body: { card_data: JSON.stringify(cardData) },
+  });
+  const cardUri = getPath(resp, "card_uri");
+  if (typeof cardUri !== "string" || !cardUri) {
+    throw new TwitterApiError("Poll card creation did not return card_uri", {
+      status: 500,
+      url: "https://caps.x.com/v2/cards/create.json",
+      body: resp,
+    });
+  }
+  return cardUri;
 }
 
 export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
@@ -165,10 +235,11 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
     },
 
     async create(text, options = {}) {
+      const cardUri = options.poll ? await createPollCard(core, options.poll) : undefined;
       const raw = await core.graphql("CreateTweet", {
         method: "POST",
         requireAuth: true,
-        variables: buildCreateVariables(text, options),
+        variables: buildCreateVariables(text, options, cardUri),
         providers: options.providers,
       });
       const node = getPath(raw, "data", "create_tweet", "tweet_results", "result");
@@ -245,6 +316,137 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
         method: "POST",
         requireAuth: true,
         variables: { tweetId, engagementRequest: null },
+      });
+    },
+
+    pin(tweetId) {
+      return core.graphql("pinTweetMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    unpin(tweetId) {
+      return core.graphql("unpinTweetMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    highlight(tweetId) {
+      return core.graphql("highlightItemHighlightMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    unhighlight(tweetId) {
+      return core.graphql("highlightItemUndoMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    hideReply(tweetId) {
+      return core.graphql("hideReplyItemMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    unhideReply(tweetId) {
+      return core.graphql("unhideReplyMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    async hiddenReplies(rootTweetId, options = {}) {
+      const raw = await core.graphql("hiddenRepliesModeratedTimelineQuery", {
+        variables: {
+          rootTweetId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    async editHistory(tweetId, options = {}) {
+      const raw = await core.graphql("tweetEditHistoryQuery", {
+        variables: {
+          tweetId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    updateConversationControl(tweetId, mode) {
+      if (mode === null) {
+        return core.graphql("changeConversationControlDeleteMutation", {
+          method: "POST",
+          requireAuth: true,
+          variables: { tweetId },
+        });
+      }
+      return core.graphql("changeConversationControlPutMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId, mode },
+      });
+    },
+
+    async quotes(tweetId, options = {}) {
+      const raw = await core.graphql(["SearchByRawQuery", "SearchTimeline"], {
+        variables: {
+          rawQuery: `quoted_tweet_id:${tweetId}`,
+          product: "Top",
+          querySource: "tdqt",
+          withMediaGridTweet: false,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          ...options.variables,
+        },
+        providers: options.providers,
+      });
+      return parseTimeline(raw, { includeAds: options.includeAds });
+    },
+
+    leaveConversation(tweetId) {
+      return core.graphql("leaveConversationMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweetId },
+      });
+    },
+
+    appealLabel(postId, reason) {
+      return core.graphql("postLabelPageSubmitAppealMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { postId, reason },
+      });
+    },
+
+    searchGifs(query, options = {}) {
+      return core.graphql("gifPickerModalQuery", {
+        variables: {
+          query,
+          isSearch: options.isSearch ?? Boolean(query),
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       });
     },
 
