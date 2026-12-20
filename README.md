@@ -97,4 +97,4 @@ See [examples/README.md](examples/README.md) for 15 direct `createTwitterClient(
 
 ## License
 
-MIT — see [ROADMAP.md](ROADMAP.md) for planned parity milestones.
+MIT — see [RESEARCH.md](RESEARCH.md) for the full live `x-web` API/header/flag audit and [ROADMAP.md](ROADMAP.md) for prioritized milestones.
