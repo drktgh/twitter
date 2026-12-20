@@ -55,15 +55,15 @@ Close every remaining live `x-web` op inside the shipped namespaces:
 
 ## Milestone 4 — Streaming Transport & High-Demand Extended Namespaces
 
-- [ ] **Prerequisite — Streaming HTTP (NDJSON/SSE) & WebSocket support:** Add streaming RPCs to `virtual_bridge` (preferred for TLS/H2 parity) or a hybrid `@drktgh/virtual`-signed native Bun `fetch`/WS adapter.
-- [ ] **`grok` & AI (`19` ops + `/2/grok/*`):** Streaming chat (`add_response.json`), attachments (`x-xai-request-id`), translation, `grokAccountJwtQuery`, `GrokShare`, `AiTrendBy*`, settings & memory preferences.
-- [ ] **`dms` & `notifications.stream()`:** Classic v1.1/v2 DMs + `LivePipeline` SSE (`LivePipeline-Session`).
-- [ ] **`communities` (`86` ops):** Discover, join/leave, timelines, members, moderation log, rules, spam keywords, spotlights.
-- [ ] **`articles` (`15` ops) & `drafts` / scheduled (`13` ops):** Full Articles CMS CRUD and drafts/scheduled tweets queue.
-- [ ] **`notes` / Community Notes (`51` ops):** Note creation/rating/appeals, contributor profile, `MediaHistory*` provenance matching.
-- [ ] **`cashtags` / Finance (`21` ops):** Tickers, charts, smart tags, watchlists.
-- [ ] **`spaces` & broadcasts (`45` ops):** AudioSpaces, live broadcasts, chat send/moderation/reactions, clipping.
-- [ ] **Additional namespaces:** `safety`, `report`, `translate`, `topics`, `syndication`, `news`, `sports` (`122` ops), `elections` (`25` ops), `immersive`.
+- [x] **Prerequisite — Streaming HTTP (NDJSON/SSE) & WebSocket support:** Add streaming RPCs to `virtual_bridge` (preferred for TLS/H2 parity) or a hybrid `@drktgh/virtual`-signed native Bun `fetch`/WS adapter.
+- [x] **`grok` & AI (`19` ops + `/2/grok/*`):** Streaming chat (`add_response.json`), attachments (`x-xai-request-id`), translation, `grokAccountJwtQuery`, `GrokShare`, `AiTrendBy*`, settings & memory preferences.
+- [x] **`dms` & `notifications.stream()`:** Classic v1.1/v2 DMs + `LivePipeline` SSE (`LivePipeline-Session`).
+- [x] **`communities` (`86` ops):** Discover, join/leave, timelines, members, moderation log, rules, spam keywords, spotlights.
+- [x] **`articles` (`15` ops) & `drafts` / scheduled (`13` ops):** Full Articles CMS CRUD and drafts/scheduled tweets queue.
+- [x] **`notes` / Community Notes (`51` ops):** Note creation/rating/appeals, contributor profile, `MediaHistory*` provenance matching.
+- [x] **`cashtags` / Finance (`21` ops):** Tickers, charts, smart tags, watchlists.
+- [x] **`spaces` & broadcasts (`45` ops):** AudioSpaces, live broadcasts, chat send/moderation/reactions, clipping.
+- [x] **Additional namespaces:** `safety`, `report`, `translate`, `topics`, `syndication`, `news`, `sports` (`122` ops), `elections` (`25` ops), `immersive`.
 
 ---
 

@@ -96,6 +96,42 @@ export class VirtualTwitterTransport implements TwitterTransport {
     return this.execute(req, true);
   }
 
+  /** Sign headers (Bearer, CSRF/guest, `x-client-transaction-id`, `cookie`) for native streaming/WS. */
+  async signRequestHeaders(
+    req: Pick<TransportRequest, "method" | "url" | "headers" | "signTransactionId" | "requireAuth">,
+  ): Promise<Record<string, string>> {
+    const { tx } = await this.runtime.ensureBooted();
+    if (req.requireAuth && !this.runtime.isAuthenticated) {
+      throw new TwitterAuthError(`Request requires authentication: ${req.method} ${req.url}`);
+    }
+    const headers = mergeHeaders(
+      {
+        accept: "*/*",
+        authorization: this.runtime.requireBearerToken(),
+        origin: "https://x.com",
+        referer: "https://x.com/",
+        "x-twitter-active-user": "yes",
+        "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
+      },
+      req.headers,
+    );
+    if (this.runtime.isAuthenticated) {
+      const ct0 = await this.runtime.ensureCsrfToken();
+      headers["x-twitter-auth-type"] = "OAuth2Session";
+      headers["x-csrf-token"] = ct0;
+    } else if (!headers["x-guest-token"]) {
+      headers["x-guest-token"] = await this.runtime.ensureGuestToken();
+    }
+    if (req.signTransactionId !== false && !headers["x-client-transaction-id"]) {
+      headers["x-client-transaction-id"] = await tx.generateForUrl(req.url, req.method);
+    }
+    if (!headers.cookie) {
+      const cookieHeader = await this.runtime.getCookieHeaderForUrl(req.url);
+      if (cookieHeader) headers.cookie = cookieHeader;
+    }
+    return headers;
+  }
+
   private async execute(
     req: TransportRequest,
     allowGuestRotate: boolean,

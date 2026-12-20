@@ -26,27 +26,63 @@ import {
   type RateLimitInfo,
 } from "./errors.ts";
 import { createAccountNamespace, type AccountNamespace } from "./namespaces/account.ts";
+import { createArticlesNamespace, type ArticlesNamespace } from "./namespaces/articles.ts";
 import { createBookmarksNamespace, type BookmarksNamespace } from "./namespaces/bookmarks.ts";
+import { createCashtagsNamespace, type CashtagsNamespace } from "./namespaces/cashtags.ts";
+import { createCommunitiesNamespace, type CommunitiesNamespace } from "./namespaces/communities.ts";
+import { createDmsNamespace, type DmsNamespace } from "./namespaces/dms.ts";
+import { createDraftsNamespace, type DraftsNamespace } from "./namespaces/drafts.ts";
+import {
+  createElectionsNamespace,
+  createImmersiveNamespace,
+  createNewsNamespace,
+  createReportNamespace,
+  createSafetyNamespace,
+  createSportsNamespace,
+  createSyndicationNamespace,
+  createTopicsNamespace,
+  createTranslateNamespace,
+  type ElectionsNamespace,
+  type ImmersiveNamespace,
+  type NewsNamespace,
+  type ReportNamespace,
+  type SafetyNamespace,
+  type SportsNamespace,
+  type SyndicationNamespace,
+  type TopicsNamespace,
+  type TranslateNamespace,
+} from "./namespaces/extended.ts";
+import { createGrokNamespace, type GrokNamespace } from "./namespaces/grok.ts";
 import type { ClientCore } from "./namespaces/index.ts";
 import { createListsNamespace, type ListsNamespace } from "./namespaces/lists.ts";
 import { createMediaNamespace, type MediaNamespace } from "./namespaces/media.ts";
+import { createNotesNamespace, type NotesNamespace } from "./namespaces/notes.ts";
 import {
   createNotificationsNamespace,
   type NotificationsNamespace,
 } from "./namespaces/notifications.ts";
 import { createSearchNamespace, type SearchNamespace } from "./namespaces/search.ts";
+import { createSpacesNamespace, type SpacesNamespace } from "./namespaces/spaces.ts";
 import { createTimelinesNamespace, type TimelinesNamespace } from "./namespaces/timelines.ts";
 import { createTrendsNamespace, type TrendsNamespace } from "./namespaces/trends.ts";
 import { createTweetsNamespace, type TweetsNamespace } from "./namespaces/tweets.ts";
 import { createUsersNamespace, type UsersNamespace } from "./namespaces/users.ts";
 import { loginWithCastleJetfuel } from "./runtime/castle.ts";
 import { VirtualRuntime } from "./runtime/session.ts";
+import {
+  openSignedStream,
+  openSignedWebSocket,
+  parseNdjsonStream,
+  parseSseStream,
+} from "./runtime/streaming.ts";
 import { VirtualTwitterTransport, mergeHeaders } from "./runtime/transport.ts";
 import type {
   GraphQLCallOptions,
   LoginCredentials,
   LoginResult,
   RestCallOptions,
+  SseEvent,
+  StreamRequest,
   TransportResponse,
   TwitterClientOptions,
   TwitterTransport,
@@ -141,6 +177,23 @@ export class TwitterClient implements AsyncDisposable {
   readonly account: AccountNamespace;
   readonly media: MediaNamespace;
   readonly trends: TrendsNamespace;
+  readonly grok: GrokNamespace;
+  readonly dms: DmsNamespace;
+  readonly communities: CommunitiesNamespace;
+  readonly articles: ArticlesNamespace;
+  readonly drafts: DraftsNamespace;
+  readonly notes: NotesNamespace;
+  readonly cashtags: CashtagsNamespace;
+  readonly spaces: SpacesNamespace;
+  readonly safety: SafetyNamespace;
+  readonly report: ReportNamespace;
+  readonly translate: TranslateNamespace;
+  readonly topics: TopicsNamespace;
+  readonly syndication: SyndicationNamespace;
+  readonly news: NewsNamespace;
+  readonly sports: SportsNamespace;
+  readonly elections: ElectionsNamespace;
+  readonly immersive: ImmersiveNamespace;
 
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
@@ -217,6 +270,9 @@ export class TwitterClient implements AsyncDisposable {
       featureFlags: this.flatFlags,
       graphql: (op, opts) => this.graphql(op, opts),
       rest: (path, opts) => this.rest(path, opts),
+      streamNdjson: (req) => this.streamNdjson(req),
+      streamSse: (req) => this.streamSse(req),
+      openWebSocket: (url, opts) => this.openWebSocket(url, opts),
     };
 
     const self = this;
@@ -240,6 +296,23 @@ export class TwitterClient implements AsyncDisposable {
     this.account = createAccountNamespace(core);
     this.media = createMediaNamespace(core);
     this.trends = createTrendsNamespace(core);
+    this.grok = createGrokNamespace(core);
+    this.dms = createDmsNamespace(core);
+    this.communities = createCommunitiesNamespace(core);
+    this.articles = createArticlesNamespace(core);
+    this.drafts = createDraftsNamespace(core);
+    this.notes = createNotesNamespace(core);
+    this.cashtags = createCashtagsNamespace(core);
+    this.spaces = createSpacesNamespace(core);
+    this.safety = createSafetyNamespace(core);
+    this.report = createReportNamespace(core);
+    this.translate = createTranslateNamespace(core);
+    this.topics = createTopicsNamespace(core);
+    this.syndication = createSyndicationNamespace(core);
+    this.news = createNewsNamespace(core);
+    this.sports = createSportsNamespace(core);
+    this.elections = createElectionsNamespace(core);
+    this.immersive = createImmersiveNamespace(core);
   }
 
   get isAuthenticated(): boolean {
@@ -712,6 +785,27 @@ export class TwitterClient implements AsyncDisposable {
     };
 
     return execute(0);
+  }
+
+  /** Stream newline-delimited JSON using headers signed by `@drktgh/virtual`. */
+  streamNdjson<T = unknown>(req: StreamRequest): AsyncGenerator<T, void, void> {
+    return parseNdjsonStream<T>(openSignedStream(this.transport, req), req.signal);
+  }
+
+  /** Stream Server-Sent Events (SSE) using headers signed by `@drktgh/virtual`. */
+  streamSse(req: StreamRequest): AsyncGenerator<SseEvent, void, void> {
+    return parseSseStream(openSignedStream(this.transport, req), req.signal);
+  }
+
+  /** Open a WebSocket authenticated with `@drktgh/virtual` cookies and signed headers. */
+  openWebSocket(
+    url: string,
+    options?: {
+      readonly headers?: Readonly<Record<string, string>>;
+      readonly protocols?: string | readonly string[];
+    },
+  ): Promise<WebSocket> {
+    return openSignedWebSocket(this.transport, url, options);
   }
 
   /** Return underlying `@drktgh/virtual` session diagnostics. */

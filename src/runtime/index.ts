@@ -13,6 +13,12 @@ export {
   type VirtualRuntimeOptions,
 } from "./session.ts";
 export {
+  openSignedStream,
+  openSignedWebSocket,
+  parseNdjsonStream,
+  parseSseStream,
+} from "./streaming.ts";
+export {
   VirtualTwitterTransport,
   bytesToBase64,
   mergeHeaders,

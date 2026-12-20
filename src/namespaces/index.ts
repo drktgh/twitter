@@ -1,5 +1,5 @@
 import type { CatalogIndex } from "../discovery/catalog.ts";
-import type { GraphQLCallOptions, RestCallOptions } from "../types.ts";
+import type { GraphQLCallOptions, RestCallOptions, SseEvent, StreamRequest } from "../types.ts";
 
 /** Internal narrow contract passed from {@link TwitterClient} into every namespace module. */
 export interface ClientCore {
@@ -11,6 +11,15 @@ export interface ClientCore {
     options?: GraphQLCallOptions,
   ): Promise<unknown>;
   rest(path: string, options?: RestCallOptions): Promise<unknown>;
+  streamNdjson<T = unknown>(req: StreamRequest): AsyncGenerator<T, void, void>;
+  streamSse(req: StreamRequest): AsyncGenerator<SseEvent, void, void>;
+  openWebSocket(
+    url: string,
+    options?: {
+      readonly headers?: Readonly<Record<string, string>>;
+      readonly protocols?: string | readonly string[];
+    },
+  ): Promise<WebSocket>;
 }
 
 /** Shared helper extracting nested values cleanly without `any`. */

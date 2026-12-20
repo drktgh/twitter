@@ -52,10 +52,33 @@ export interface ResponseHookInfo {
   readonly rateLimit: RateLimitInfo;
 }
 
+/** Streaming HTTP (NDJSON/SSE) request descriptor. */
+export interface StreamRequest {
+  readonly method: "GET" | "POST";
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: string | Uint8Array | null;
+  readonly signTransactionId?: boolean;
+  readonly requireAuth?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+/** Parsed Server-Sent Events (SSE) message frame. */
+export interface SseEvent {
+  readonly event: string;
+  readonly data: string;
+  readonly id: string | null;
+  readonly retry: number | null;
+}
+
 /** Transport abstraction decoupling `TwitterClient` from `@drktgh/virtual` for tests. */
 export interface TwitterTransport {
   readonly isAuthenticated: boolean;
   request(req: TransportRequest): Promise<TransportResponse>;
+  signRequestHeaders?(
+    req: Pick<TransportRequest, "method" | "url" | "headers" | "signTransactionId" | "requireAuth">,
+  ): Promise<Record<string, string>>;
+  stream?(req: StreamRequest): AsyncIterable<Uint8Array>;
   exportStorageState?(): Promise<StorageState>;
   close?(): Promise<void>;
 }

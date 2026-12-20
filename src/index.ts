@@ -94,9 +94,27 @@ export type {
 } from "./models/types.ts";
 
 export type { AccountNamespace } from "./namespaces/account.ts";
+export type { ArticlesNamespace } from "./namespaces/articles.ts";
 export type { BookmarksNamespace } from "./namespaces/bookmarks.ts";
+export type { CashtagChartOptions, CashtagsNamespace } from "./namespaces/cashtags.ts";
+export type { CommunitiesNamespace } from "./namespaces/communities.ts";
+export type { DmsNamespace } from "./namespaces/dms.ts";
+export type { DraftsNamespace } from "./namespaces/drafts.ts";
+export type {
+  ElectionsNamespace,
+  ImmersiveNamespace,
+  NewsNamespace,
+  ReportNamespace,
+  SafetyNamespace,
+  SportsNamespace,
+  SyndicationNamespace,
+  TopicsNamespace,
+  TranslateNamespace,
+} from "./namespaces/extended.ts";
+export type { GrokNamespace } from "./namespaces/grok.ts";
 export type { ListsNamespace, ListUpdateOptions } from "./namespaces/lists.ts";
 export type { MediaNamespace, MediaSubtitleEntry } from "./namespaces/media.ts";
+export type { NotesNamespace } from "./namespaces/notes.ts";
 export type {
   NotificationTimelineType,
   NotificationsNamespace,
@@ -107,6 +125,7 @@ export type {
   SearchTweetsOptions,
   SearchUsersOptions,
 } from "./namespaces/search.ts";
+export type { SpacesNamespace } from "./namespaces/spaces.ts";
 export type { HomeTimelineOptions, TimelinesNamespace } from "./namespaces/timelines.ts";
 export type { TrendsNamespace } from "./namespaces/trends.ts";
 export type {
@@ -129,6 +148,10 @@ export {
   loginWithCastleJetfuel,
   mergeHeaders,
   normalizeClientLanguage,
+  openSignedStream,
+  openSignedWebSocket,
+  parseNdjsonStream,
+  parseSseStream,
   resolveDefaultBridgeBinary,
   type CastleDiscovery,
   type CastleLoginResult,
@@ -149,6 +172,8 @@ export type {
   PageOptions,
   ResponseHookInfo,
   RestCallOptions,
+  SseEvent,
+  StreamRequest,
   TransportMultipartField,
   TransportRequest,
   TransportResponse,

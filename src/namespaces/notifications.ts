@@ -1,6 +1,6 @@
 import { parseNotifications, parseTimeline } from "../models/parsers.ts";
 import type { NotificationItem, TimelinePage, Tweet } from "../models/types.ts";
-import type { PageOptions } from "../types.ts";
+import type { PageOptions, SseEvent } from "../types.ts";
 import type { ClientCore } from "./index.ts";
 
 export type NotificationTimelineType = "All" | "Verified" | "Mentions";
@@ -21,6 +21,10 @@ export interface NotificationsNamespace {
     cursor: string,
     options?: { readonly timelineType?: NotificationTimelineType; readonly count?: number },
   ): Promise<unknown>;
+  stream(options?: {
+    readonly topics?: readonly string[];
+    readonly signal?: AbortSignal;
+  }): AsyncGenerator<SseEvent, void, void>;
 }
 
 export function createNotificationsNamespace(core: ClientCore): NotificationsNamespace {
@@ -102,6 +106,22 @@ export function createNotificationsNamespace(core: ClientCore): NotificationsNam
           timelineType: options.timelineType ?? "All",
           count: options.count ?? 20,
         },
+      });
+    },
+
+    stream(options = {}) {
+      const url = new URL("https://api.x.com/1.1/live_pipeline/events");
+      const topics = options.topics ?? ["/dm_update", "/tweet_engagement"];
+      for (const topic of topics) {
+        url.searchParams.append("topic", topic);
+      }
+      return core.streamSse({
+        method: "GET",
+        url: url.toString(),
+        requireAuth: true,
+        signTransactionId: true,
+        headers: { accept: "text/event-stream" },
+        signal: options.signal,
       });
     },
   };

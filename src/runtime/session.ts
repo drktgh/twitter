@@ -412,6 +412,32 @@ export class VirtualRuntime implements AsyncDisposable {
     }
   }
 
+  /** Return a serialized RFC-6265 `Cookie` header matching `targetUrl`. */
+  async getCookieHeaderForUrl(targetUrl: string): Promise<string> {
+    const { session } = await this.ensureBooted();
+    const parsed = new URL(targetUrl);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname || "/";
+    const isSecure = parsed.protocol === "https:" || parsed.protocol === "wss:";
+    const nowMs = Date.now();
+    const cookies = (await session.debug.cookies()) as readonly CookieRecord[];
+    const pairs: string[] = [];
+    for (const c of cookies) {
+      if (!c.name) continue;
+      if (c.secure && !isSecure) continue;
+      if (c.expires_ms !== null && c.expires_ms !== undefined && c.expires_ms < nowMs) continue;
+      const domain = (c.domain || "").replace(/^\./, "").toLowerCase();
+      const domainMatches = c.host_only
+        ? host === domain
+        : host === domain || host.endsWith(`.${domain}`);
+      if (!domainMatches) continue;
+      const cookiePath = c.path || "/";
+      if (!path.startsWith(cookiePath)) continue;
+      pairs.push(`${c.name}=${c.value}`);
+    }
+    return pairs.join("; ");
+  }
+
   /** Export the session's cookies and storage state. */
   async exportStorageState(): Promise<StorageState> {
     const { session } = await this.ensureBooted();
