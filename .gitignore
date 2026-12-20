@@ -4,3 +4,4 @@ dist/
 *.har
 session*.json
 .env*
+.arena/

@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test test/",
     "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts",
-    "codegen": "bun run scripts/codegen.ts"
+    "codegen": "bun run scripts/codegen.ts",
+    "arena": "bun run scripts/arena.ts",
+    "arena:infer": "bun run scripts/infer-types.ts"
   },
   "dependencies": {
     "@drktgh/virtual": "file:../virtual/packages/virtual",

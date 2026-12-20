@@ -143,6 +143,30 @@ export interface BounceInfo {
   readonly error: import("./errors.ts").TwitterApiError;
 }
 
+/**
+ * Empty module-augmentable registries populated by `scripts/infer-types.ts`
+ * so `client.graphql()` and `client.rest()` infer request/response shapes automatically.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface TwitterGraphQLRegistry {}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface TwitterRestRegistry {}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface TwitterGrpcWebRegistry {}
+
+export type GraphQLOpVariables<K extends keyof TwitterGraphQLRegistry> =
+  TwitterGraphQLRegistry[K] extends { readonly variables: infer V }
+    ? V extends Readonly<Record<string, unknown>>
+      ? V
+      : Readonly<Record<string, unknown>>
+    : Readonly<Record<string, unknown>>;
+
+export type GraphQLOpResponse<K extends keyof TwitterGraphQLRegistry> =
+  TwitterGraphQLRegistry[K] extends { readonly response: infer R } ? R : unknown;
+
+export type RestPathResponse<P extends keyof TwitterRestRegistry> =
+  TwitterRestRegistry[P] extends { readonly response: infer R } ? R : unknown;
+
 /** Options passed to `client.graphql(operationName, options)`. */
 export interface GraphQLCallOptions {
   readonly variables?: Readonly<Record<string, unknown>>;

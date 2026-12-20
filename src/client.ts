@@ -120,13 +120,18 @@ import {
 import { VirtualTwitterTransport, mergeHeaders } from "./runtime/transport.ts";
 import type {
   GraphQLCallOptions,
+  GraphQLOpResponse,
+  GraphQLOpVariables,
   LoginCredentials,
   LoginResult,
   RestCallOptions,
+  RestPathResponse,
   SseEvent,
   StreamRequest,
   TransportResponse,
   TwitterClientOptions,
+  TwitterGraphQLRegistry,
+  TwitterRestRegistry,
   TwitterTransport,
 } from "./types.ts";
 
@@ -674,8 +679,19 @@ export class TwitterClient implements AsyncDisposable {
   /**
    * Call any discovered X Relay GraphQL operation by name (or fallback aliases).
    * Automatically resolves `queryId`, HTTP method, `metadata.headers`, `asLoggedInAccount`,
-   * and AST-exact `__relay_internal__pv__*` providers.
+   * required `Condition` booleans, and AST-exact `__relay_internal__pv__*` providers.
    */
+  graphql<K extends keyof TwitterGraphQLRegistry>(
+    operationName: K,
+    options?: Omit<GraphQLCallOptions, "variables" | "raw"> & {
+      readonly variables?: GraphQLOpVariables<K>;
+      readonly raw?: false;
+    },
+  ): Promise<GraphQLOpResponse<K>>;
+  graphql(
+    operationNameOrAliases: string | readonly string[],
+    options?: GraphQLCallOptions,
+  ): Promise<unknown>;
   async graphql(
     operationNameOrAliases: string | readonly string[],
     options: GraphQLCallOptions = {},
@@ -866,6 +882,11 @@ export class TwitterClient implements AsyncDisposable {
   }
 
   /** Execute any REST request (`/1.1/*`, `/2/*`, `/i/api/*`, or custom `host`). */
+  rest<P extends keyof TwitterRestRegistry>(
+    path: P,
+    options?: Omit<RestCallOptions, "raw"> & { readonly raw?: false },
+  ): Promise<RestPathResponse<P>>;
+  rest(path: string, options?: RestCallOptions): Promise<unknown>;
   async rest(path: string, options: RestCallOptions = {}): Promise<unknown> {
     const method = options.method ?? "GET";
     const host = options.host ?? DEFAULT_API_ORIGIN;

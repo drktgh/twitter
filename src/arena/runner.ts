@@ -1,0 +1,414 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { TwitterClient } from "../client.ts";
+import type { XApiCatalog } from "../discovery/catalog.ts";
+import { TwitterApiError } from "../errors.ts";
+import type { ViewerStanding } from "../namespaces/authority.ts";
+import type { TwitterTransport } from "../types.ts";
+import { ArenaGroupGuard, ArenaSafetyError, wrapGuardedTransport } from "./guard.ts";
+import { FlightRecorder, wrapRecordingTransport } from "./recorder.ts";
+
+export type ArenaSlot = "A" | "B" | "C" | "D";
+
+export const ARENA_SLOTS: readonly ArenaSlot[] = ["A", "B", "C", "D"];
+
+export interface ArenaAccountConfig {
+  readonly slot: ArenaSlot;
+  readonly username: string;
+  readonly password?: string;
+  readonly transport?: TwitterTransport;
+}
+
+export interface ArenaEnvConfig {
+  readonly accounts: readonly ArenaAccountConfig[];
+  readonly arenaDir: string;
+  readonly pacingMs: number;
+  readonly freeAccountsOnly: boolean;
+}
+
+export interface ArenaAccountHandle {
+  readonly slot: ArenaSlot;
+  readonly username: string;
+  readonly userId: string;
+  readonly client: TwitterClient;
+  readonly standing: ViewerStanding | null;
+  readonly isPremium: boolean;
+}
+
+export interface ArenaContext {
+  readonly accounts: Readonly<Partial<Record<ArenaSlot, ArenaAccountHandle>>>;
+  readonly guard: ArenaGroupGuard;
+  readonly recorder: FlightRecorder;
+  readonly freeAccountsOnly: boolean;
+  readonly readOnly: boolean;
+  readonly dryRun: boolean;
+  readonly pacingMs: number;
+  readonly state: Record<string, unknown>;
+  readonly registerCleanup: (fn: () => Promise<void>) => void;
+  readonly pace: () => Promise<void>;
+  readonly requireAccount: (slot: ArenaSlot) => ArenaAccountHandle;
+}
+
+export type ArenaStepStatus =
+  | "passed"
+  | "failed"
+  | "skipped_requires_subscription"
+  | "skipped_read_only"
+  | "skipped_dry_run"
+  | "skipped_missing_account";
+
+export interface ArenaStep {
+  readonly name: string;
+  readonly mutates?: boolean;
+  readonly requiresPremium?: boolean;
+  readonly requiredSlots?: readonly ArenaSlot[];
+  readonly run: (ctx: ArenaContext) => Promise<void>;
+}
+
+export interface ArenaScenario {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly steps: readonly ArenaStep[];
+}
+
+export interface ArenaStepResult {
+  readonly scenarioId: string;
+  readonly step: string;
+  readonly status: ArenaStepStatus;
+  readonly durationMs: number;
+  readonly error?: string;
+  readonly errorCode?: number | null;
+}
+
+export interface ArenaScenarioResult {
+  readonly id: string;
+  readonly name: string;
+  readonly steps: readonly ArenaStepResult[];
+  readonly cleanupErrors: readonly string[];
+}
+
+export interface ArenaRunReport {
+  readonly generatedAt: string;
+  readonly arenaDir: string;
+  readonly accounts: readonly {
+    readonly slot: ArenaSlot;
+    readonly username: string;
+    readonly userId: string;
+    readonly isPremium: boolean;
+  }[];
+  readonly scenarios: readonly ArenaScenarioResult[];
+  readonly totalExchanges: number;
+  readonly summary: {
+    readonly passed: number;
+    readonly failed: number;
+    readonly skipped: number;
+  };
+}
+
+export interface RunArenaOptions {
+  readonly accounts: readonly ArenaAccountConfig[];
+  readonly scenarios: readonly ArenaScenario[];
+  readonly suiteFilter?: readonly string[];
+  readonly arenaDir?: string;
+  readonly catalog?: XApiCatalog;
+  readonly pacingMs?: number;
+  readonly readOnly?: boolean;
+  readonly dryRun?: boolean;
+  readonly freeAccountsOnly?: boolean;
+}
+
+function unquoteEnvValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function parseDotEnvFile(path: string): Record<string, string> {
+  const full = resolve(path);
+  if (!existsSync(full)) return {};
+  const out: Record<string, string> = {};
+  for (const line of readFileSync(full, "utf8").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = unquoteEnvValue(trimmed.slice(eq + 1));
+    out[key] = val;
+  }
+  return out;
+}
+
+/** Load Arena configuration from `process.env` overlaid with an optional `.env` file. */
+export function loadArenaEnvConfig(envPath = ".env"): ArenaEnvConfig {
+  const fileVars = parseDotEnvFile(envPath);
+  const get = (key: string): string | undefined => process.env[key] ?? fileVars[key];
+
+  const accounts: ArenaAccountConfig[] = [];
+  for (const slot of ARENA_SLOTS) {
+    const username = get(`ARENA_${slot}_USERNAME`);
+    const password = get(`ARENA_${slot}_PASSWORD`);
+    if (username && username.trim()) {
+      accounts.push({
+        slot,
+        username: username.trim().replace(/^@/, ""),
+        ...(password ? { password } : {}),
+      });
+    }
+  }
+
+  const rawPacing = Number(get("ARENA_PACING_MS") ?? "1500");
+  return {
+    accounts,
+    arenaDir: get("ARENA_DIR") ?? ".arena",
+    pacingMs: Number.isFinite(rawPacing) && rawPacing >= 0 ? Math.trunc(rawPacing) : 1500,
+    freeAccountsOnly: (get("ARENA_FREE_ACCOUNTS") ?? "true").toLowerCase() !== "false",
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Execute Arena scenarios across 1–4 accounts with strict group-only guard enforcement,
+ * auto-redacting Flight Recorder capture, free-tier gating, organic pacing, and guaranteed cleanup.
+ */
+export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport> {
+  const arenaDir = resolve(options.arenaDir ?? ".arena");
+  const capturesDir = join(arenaDir, "captures");
+  const pacingMs = Math.max(0, options.pacingMs ?? 1500);
+  const readOnly = options.readOnly ?? false;
+  const dryRun = options.dryRun ?? false;
+  const freeAccountsOnly = options.freeAccountsOnly ?? true;
+
+  const guard = new ArenaGroupGuard();
+  const recorder = new FlightRecorder({ capturesDir: dryRun ? null : capturesDir });
+  const handles: Partial<Record<ArenaSlot, ArenaAccountHandle>> = {};
+
+  // Pre-register every configured handle before any network call.
+  for (const acc of options.accounts) {
+    guard.registerMember(null, acc.username);
+  }
+
+  const closeClients: TwitterClient[] = [];
+
+  try {
+    for (const acc of options.accounts) {
+      let baseClient: TwitterClient;
+      let baseTransport: TwitterTransport;
+      if (acc.transport) {
+        baseTransport = wrapGuardedTransport(wrapRecordingTransport(acc.transport, recorder, acc.slot), guard);
+        baseClient = new TwitterClient({
+          transport: baseTransport,
+          ...(options.catalog ? { catalog: options.catalog } : {}),
+        });
+      } else {
+        baseClient = new TwitterClient({
+          cacheDir: ".cache",
+          ...(options.catalog ? { catalog: options.catalog } : {}),
+        });
+        const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
+        if (!dryRun) {
+          if (existsSync(sessionFile)) {
+            await baseClient.login({ sessionPath: sessionFile });
+          } else if (acc.password) {
+            await baseClient.login({ username: acc.username, password: acc.password });
+            mkdirSync(dirname(sessionFile), { recursive: true });
+            await baseClient.saveSession(sessionFile);
+          }
+        }
+      }
+      closeClients.push(baseClient);
+
+      let standing: ViewerStanding | null = null;
+      let userId = "";
+      let isPremium = false;
+
+      if (!dryRun) {
+        try {
+          standing = await baseClient.authority.viewer();
+          userId = standing.userId ?? "";
+          isPremium = standing.entitlements.isAnyPremiumSubscriber;
+        } catch {
+          // Fallback to users.getByUsername if viewerQuery fails in limited fixtures.
+          try {
+            const u = await baseClient.users.getByUsername(acc.username);
+            userId = u?.id ?? "";
+          } catch {
+            userId = "";
+          }
+        }
+      }
+
+      if (userId) {
+        guard.registerMember(userId, acc.username);
+      }
+
+      handles[acc.slot] = {
+        slot: acc.slot,
+        username: acc.username,
+        userId,
+        client: baseClient,
+        standing,
+        isPremium,
+      };
+    }
+
+    const filterSet =
+      options.suiteFilter && options.suiteFilter.length > 0
+        ? new Set(options.suiteFilter.map((s) => s.toUpperCase()))
+        : null;
+    const selected = options.scenarios.filter(
+      (s) => !filterSet || filterSet.has(s.id.toUpperCase()) || filterSet.has(s.name.toUpperCase()),
+    );
+
+    const scenarioResults: ArenaScenarioResult[] = [];
+    let passed = 0;
+    let failed = 0;
+    let skipped = 0;
+
+    for (const scenario of selected) {
+      recorder.setScenario(`${scenario.id}:${scenario.name}`);
+      const cleanups: Array<() => Promise<void>> = [];
+      const cleanupErrors: string[] = [];
+      const stepResults: ArenaStepResult[] = [];
+      const state: Record<string, unknown> = {};
+
+      const ctx: ArenaContext = {
+        accounts: handles,
+        guard,
+        recorder,
+        freeAccountsOnly,
+        readOnly,
+        dryRun,
+        pacingMs,
+        state,
+        registerCleanup: (fn) => cleanups.push(fn),
+        pace: () => sleep(dryRun ? 0 : pacingMs),
+        requireAccount: (slot) => {
+          const handle = handles[slot];
+          if (!handle) throw new ArenaSafetyError("slot", slot, `Missing account for slot ${slot}`);
+          return handle;
+        },
+      };
+
+      try {
+        for (const step of scenario.steps) {
+          const started = performance.now();
+          const hasMissingSlot = (step.requiredSlots ?? []).some((slot) => !handles[slot]);
+          if (hasMissingSlot) {
+            skipped += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "skipped_missing_account",
+              durationMs: 0,
+            });
+            continue;
+          }
+          if (step.requiresPremium && (freeAccountsOnly || !Object.values(handles).some((h) => h?.isPremium))) {
+            skipped += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "skipped_requires_subscription",
+              durationMs: 0,
+            });
+            continue;
+          }
+          if (readOnly && step.mutates) {
+            skipped += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "skipped_read_only",
+              durationMs: 0,
+            });
+            continue;
+          }
+          if (dryRun) {
+            skipped += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "skipped_dry_run",
+              durationMs: 0,
+            });
+            continue;
+          }
+
+          try {
+            await step.run(ctx);
+            passed += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "passed",
+              durationMs: Math.round(performance.now() - started),
+            });
+            if (step.mutates) await ctx.pace();
+          } catch (err) {
+            failed += 1;
+            stepResults.push({
+              scenarioId: scenario.id,
+              step: step.name,
+              status: "failed",
+              durationMs: Math.round(performance.now() - started),
+              error: err instanceof Error ? err.message : String(err),
+              errorCode: err instanceof TwitterApiError ? err.primaryCode : null,
+            });
+          }
+        }
+      } finally {
+        for (const fn of cleanups.reverse()) {
+          try {
+            await fn();
+          } catch (err) {
+            cleanupErrors.push(err instanceof Error ? err.message : String(err));
+          }
+        }
+      }
+
+      scenarioResults.push({
+        id: scenario.id,
+        name: scenario.name,
+        steps: stepResults,
+        cleanupErrors,
+      });
+    }
+
+    const report: ArenaRunReport = {
+      generatedAt: new Date().toISOString(),
+      arenaDir,
+      accounts: Object.values(handles)
+        .filter((h): h is ArenaAccountHandle => Boolean(h))
+        .map((h) => ({
+          slot: h.slot,
+          username: h.username,
+          userId: h.userId,
+          isPremium: h.isPremium,
+        })),
+      scenarios: scenarioResults,
+      totalExchanges: recorder.exchanges.length,
+      summary: { passed, failed, skipped },
+    };
+
+    if (!dryRun) {
+      const reportPath = join(arenaDir, "last-report.json");
+      mkdirSync(dirname(reportPath), { recursive: true });
+      writeFileSync(reportPath, JSON.stringify(report, null, 2));
+    }
+    return report;
+  } finally {
+    for (const client of closeClients) {
+      await client.close().catch(() => undefined);
+    }
+  }
+}

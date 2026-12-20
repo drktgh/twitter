@@ -65,3 +65,19 @@ export {
   type ProviderBinding,
   type ResolveProvidersContext,
 } from "./providers.ts";
+
+export {
+  detectSchemaDrift,
+  formatDriftReport,
+  generateInferredTypes,
+  generateInferredTypesToFile,
+  inferCorpusFromCaptures,
+  inferSchemaFromValue,
+  mergeSchemas,
+  renderInferredType,
+  type DriftFinding,
+  type InferredApiCorpus,
+  type InferredEndpointEntry,
+  type InferredSchema,
+  type SchemaDriftReport,
+} from "./schema-infer.ts";
