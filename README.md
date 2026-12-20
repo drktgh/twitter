@@ -91,6 +91,10 @@ bun test test/      # fast offline unit tests (mock transport)
 bun run test:live   # opt-in live X integration test (X_LIVE_TEST=1)
 ```
 
+## Examples
+
+See [examples/README.md](examples/README.md) for 15 runnable offline-by-default examples organized into `auth/`, `discovery/`, `posting/`, `reading/`, `organization/`, and `account/`.
+
 ## License
 
 MIT — see [ROADMAP.md](ROADMAP.md) for planned parity milestones.
