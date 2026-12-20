@@ -40,6 +40,12 @@ export interface OperationMetadata {
   readonly headers: Readonly<Record<string, string>>;
 }
 
+export interface RequiredArgumentDef {
+  readonly name: string;
+  readonly defaultValue: unknown;
+  readonly isConditionBoolean: boolean;
+}
+
 export interface DiscoveredGraphQLOperation {
   readonly name: string;
   readonly id: string;
@@ -51,6 +57,7 @@ export interface DiscoveredGraphQLOperation {
   readonly request: RequestTemplate;
   readonly variables?: readonly string[];
   readonly providedVariables?: readonly string[];
+  readonly requiredArguments?: readonly RequiredArgumentDef[];
   readonly response?: unknown;
 }
 
@@ -256,6 +263,7 @@ function collectLocalArgsFromNode(
   scopeVars: ReadonlyMap<string, AstNode>,
   variables: Set<string>,
   provided: Set<string>,
+  argDefaults?: Map<string, unknown>,
   visited = new Set<string>(),
 ): void {
   if (!isAstNode(node)) return;
@@ -264,31 +272,81 @@ function collectLocalArgsFromNode(
     visited.add(node.name);
     const bound = scopeVars.get(node.name);
     if (bound) {
-      collectLocalArgsFromNode(bound, scopeVars, variables, provided, visited);
+      collectLocalArgsFromNode(bound, scopeVars, variables, provided, argDefaults, visited);
     }
     return;
   }
   if (node.type === "ArrayExpression" && Array.isArray(node.elements)) {
     for (const el of node.elements) {
-      collectLocalArgsFromNode(el, scopeVars, variables, provided, visited);
+      collectLocalArgsFromNode(el, scopeVars, variables, provided, argDefaults, visited);
     }
     return;
   }
   if (node.type === "ObjectExpression" && Array.isArray(node.properties)) {
     let kind: string | null = null;
     let name: string | null = null;
+    let hasDefault = false;
+    let defaultValue: unknown = null;
     for (const prop of node.properties) {
       if (!isAstNode(prop) || prop.type !== "Property") continue;
       const k = propKeyName(prop);
       if (k === "kind") kind = staticString(prop.value);
       else if (k === "name") name = staticString(prop.value);
+      else if (k === "defaultValue") {
+        const parsed = staticPrimitive(prop.value);
+        if (parsed) {
+          hasDefault = true;
+          defaultValue = parsed.value;
+        }
+      }
     }
     if (kind === "LocalArgument" && name) {
       if (name.startsWith("__relay_internal__pv__")) {
         provided.add(name);
       } else {
         variables.add(name);
+        if (argDefaults && !argDefaults.has(name)) {
+          argDefaults.set(name, hasDefault ? defaultValue : null);
+        }
       }
+    }
+  }
+}
+
+function collectConditionVariables(
+  node: unknown,
+  scopeVars: ReadonlyMap<string, AstNode>,
+  out: Set<string>,
+  seen: Set<AstNode> = new Set(),
+): void {
+  if (!isAstNode(node) || seen.has(node)) return;
+  seen.add(node);
+
+  if (node.type === "Identifier" && typeof node.name === "string") {
+    const resolved = scopeVars.get(node.name);
+    if (resolved) collectConditionVariables(resolved, scopeVars, out, seen);
+    return;
+  }
+
+  if (node.type === "ObjectExpression" && Array.isArray(node.properties)) {
+    let kind: string | null = null;
+    let condName: string | null = null;
+    for (const prop of node.properties) {
+      if (!isAstNode(prop) || prop.type !== "Property") continue;
+      const k = propKeyName(prop);
+      if (k === "kind") kind = staticString(prop.value);
+      else if (k === "condition") condName = staticString(prop.value);
+    }
+    if (kind === "Condition" && condName && !condName.startsWith("__relay_internal__pv__")) {
+      out.add(condName);
+    }
+  }
+
+  for (const val of Object.values(node)) {
+    if (Array.isArray(val)) {
+      for (const item of val) collectConditionVariables(item, scopeVars, out, seen);
+    } else if (isAstNode(val)) {
+      collectConditionVariables(val, scopeVars, out, seen);
     }
   }
 }
@@ -320,9 +378,15 @@ function collectScopeBindings(fnNode: AstNode): Map<string, AstNode> {
 function extractArgsFromRequestObject(
   requestObj: AstNode,
   scopeVars: ReadonlyMap<string, AstNode>,
-): { readonly variables: readonly string[]; readonly providedVariables: readonly string[] } {
+): {
+  readonly variables: readonly string[];
+  readonly providedVariables: readonly string[];
+  readonly requiredArguments: readonly RequiredArgumentDef[];
+} {
   const variables = new Set<string>();
   const provided = new Set<string>();
+  const argDefaults = new Map<string, unknown>();
+  const conditionVars = new Set<string>();
 
   const paramsNode = collectObjectProp(requestObj, "params");
   if (paramsNode) {
@@ -341,13 +405,28 @@ function extractArgsFromRequestObject(
     if (!branch) continue;
     const argDefs = collectObjectProp(branch, "argumentDefinitions");
     if (argDefs) {
-      collectLocalArgsFromNode(argDefs, scopeVars, variables, provided);
+      collectLocalArgsFromNode(argDefs, scopeVars, variables, provided, argDefaults);
     }
+    const selections = collectObjectProp(branch, "selections");
+    if (selections) {
+      collectConditionVariables(selections, scopeVars, conditionVars);
+    }
+  }
+
+  const requiredArguments: RequiredArgumentDef[] = [];
+  for (const name of [...variables].sort()) {
+    const defaultValue = argDefaults.has(name) ? argDefaults.get(name) : null;
+    requiredArguments.push({
+      name,
+      defaultValue,
+      isConditionBoolean: conditionVars.has(name),
+    });
   }
 
   return {
     variables: [...variables].sort(),
     providedVariables: [...provided].sort(),
+    requiredArguments,
   };
 }
 
@@ -469,21 +548,27 @@ export function extractChunkRefs(source: string, file = ""): string[] {
 }
 
 /**
- * Extract argument names and `__relay_internal__pv__*` provider keys strictly for a named
- * Relay operation using AST-scoped Request traversal (preventing adjacent-operation bleed).
+ * Extract argument names, `__relay_internal__pv__*` provider keys, and required
+ * `Condition` boolean metadata strictly for a named Relay operation using AST-scoped
+ * Request traversal (preventing adjacent-operation bleed).
  */
 export function extractOperationArgsFromSource(
   source: string,
   operationName: string,
-): { readonly variables: readonly string[]; readonly providedVariables: readonly string[] } {
+): {
+  readonly variables: readonly string[];
+  readonly providedVariables: readonly string[];
+  readonly requiredArguments: readonly RequiredArgumentDef[];
+} {
   const variables = new Set<string>();
   const provided = new Set<string>();
+  const reqMap = new Map<string, RequiredArgumentDef>();
 
   let ast: unknown;
   try {
     ast = parseSync("operation-chunk.js", source, { sourceType: "module" }).program;
   } catch {
-    return { variables: [], providedVariables: [] };
+    return { variables: [], providedVariables: [], requiredArguments: [] };
   }
 
   let matched = false;
@@ -502,6 +587,18 @@ export function extractOperationArgsFromSource(
       const extracted = extractArgsFromRequestObject(node, scopeVars);
       for (const v of extracted.variables) variables.add(v);
       for (const p of extracted.providedVariables) provided.add(p);
+      for (const req of extracted.requiredArguments) {
+        const prev = reqMap.get(req.name);
+        if (!prev) {
+          reqMap.set(req.name, req);
+        } else {
+          reqMap.set(req.name, {
+            name: req.name,
+            defaultValue: prev.defaultValue ?? req.defaultValue,
+            isConditionBoolean: prev.isConditionBoolean || req.isConditionBoolean,
+          });
+        }
+      }
     }
   });
 
@@ -525,7 +622,109 @@ export function extractOperationArgsFromSource(
   return {
     variables: [...variables].sort(),
     providedVariables: [...provided].sort(),
+    requiredArguments: [...reqMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
+}
+
+function parseMetaObjectInto(
+  metaNode: AstNode,
+  target: {
+    forcePost: boolean;
+    keepalive: boolean;
+    asLoggedInAccount: boolean;
+    getSendVariables: boolean;
+    headers: Record<string, string>;
+  },
+): void {
+  if (staticBoolean(collectObjectProp(metaNode, "forcePost")) === true) target.forcePost = true;
+  if (staticBoolean(collectObjectProp(metaNode, "keepalive")) === true) target.keepalive = true;
+  if (staticBoolean(collectObjectProp(metaNode, "asLoggedInAccount")) === true) {
+    target.asLoggedInAccount = true;
+  }
+  if (collectObjectProp(metaNode, "getSendVariables") !== null) target.getSendVariables = true;
+  extractMetadataHeaders(metaNode, target.headers);
+}
+
+/**
+ * Extract call-site `networkCacheConfig.metadata` / `cacheConfig.metadata` entries
+ * (`forcePost`, `keepalive`, `asLoggedInAccount`, `getSendVariables`, static `headers`)
+ * keyed by nearby referenced Relay operation name.
+ */
+export function extractCallSiteMetadata(source: string): Record<string, OperationMetadata> {
+  if (!source.includes("networkCacheConfig") && !source.includes("cacheConfig")) {
+    return {};
+  }
+  let ast: unknown;
+  try {
+    ast = parseSync("callsite.js", source, { sourceType: "module" }).program;
+  } catch {
+    return {};
+  }
+
+  const out: Record<
+    string,
+    {
+      forcePost: boolean;
+      keepalive: boolean;
+      asLoggedInAccount: boolean;
+      getSendVariables: boolean;
+      headers: Record<string, string>;
+    }
+  > = {};
+
+  walkAst(ast, (node) => {
+    if (
+      node.type !== "CallExpression" ||
+      !Array.isArray(node.arguments) ||
+      node.arguments.length < 2
+    ) {
+      return;
+    }
+    const opNames: string[] = [];
+    let metaNode: AstNode | null = null;
+    for (const arg of node.arguments) {
+      if (!isAstNode(arg)) continue;
+      if (arg.type === "ObjectExpression") {
+        const netCfg =
+          collectObjectProp(arg, "networkCacheConfig") ?? collectObjectProp(arg, "cacheConfig");
+        if (netCfg) {
+          const m = collectObjectProp(netCfg, "metadata");
+          if (m && m.type === "ObjectExpression") metaNode = m;
+        }
+        const directMeta = collectObjectProp(arg, "metadata");
+        if (!metaNode && directMeta && directMeta.type === "ObjectExpression") {
+          metaNode = directMeta;
+        }
+      }
+      walkAst(arg, (inner) => {
+        const s = staticString(inner);
+        if (s && /^[A-Za-z][A-Za-z0-9_]+(?:Query|Mutation)$/.test(s)) {
+          opNames.push(s);
+        } else if (inner.type === "Identifier" && typeof inner.name === "string") {
+          const m = /([A-Za-z][A-Za-z0-9_]+(?:Query|Mutation))/.exec(inner.name);
+          if (m?.[1]) opNames.push(m[1]);
+        }
+      });
+    }
+    if (!metaNode || opNames.length === 0) return;
+
+    for (const opName of new Set(opNames)) {
+      let entry = out[opName];
+      if (!entry) {
+        entry = {
+          forcePost: false,
+          keepalive: false,
+          asLoggedInAccount: false,
+          getSendVariables: false,
+          headers: {},
+        };
+        out[opName] = entry;
+      }
+      parseMetaObjectInto(metaNode, entry);
+    }
+  });
+
+  return out;
 }
 
 function defaultGraphQLHeaders(): RequestHeaderTemplate[] {
@@ -1612,6 +1811,7 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   const operations = new Map<string, DiscoveredGraphQLOperation>();
   const restEndpoints = new Map<string, DiscoveredRestEndpoint>();
   const providerChunks = new Map<string, string>();
+  const callSiteMeta = new Map<string, OperationMetadata>();
   let startupChunk: string | null = null;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
@@ -1630,6 +1830,23 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
         (src.includes("Shared chunk ") && src.includes("was not registered"))
       ) {
         providerChunks.set(chunk, src);
+      }
+
+      if (src.includes("networkCacheConfig") || src.includes("cacheConfig")) {
+        for (const [opName, meta] of Object.entries(extractCallSiteMetadata(src))) {
+          const prev = callSiteMeta.get(opName);
+          if (!prev) {
+            callSiteMeta.set(opName, meta);
+          } else {
+            callSiteMeta.set(opName, {
+              forcePost: prev.forcePost || meta.forcePost,
+              keepalive: prev.keepalive || meta.keepalive,
+              asLoggedInAccount: prev.asLoggedInAccount || meta.asLoggedInAccount,
+              getSendVariables: prev.getSendVariables || meta.getSendVariables,
+              headers: { ...prev.headers, ...meta.headers },
+            });
+          }
+        }
       }
 
       for (const op of parseRelayOperations(src, chunk)) {
@@ -1665,6 +1882,22 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
 
   const providers = extractProviderBindings(providerChunks);
 
+  // Merge call-site `networkCacheConfig.metadata` / `cacheConfig.metadata` onto ops.
+  for (const [opName, meta] of callSiteMeta) {
+    const existing = operations.get(opName);
+    if (!existing) continue;
+    operations.set(opName, {
+      ...existing,
+      metadata: {
+        forcePost: existing.metadata.forcePost || meta.forcePost,
+        keepalive: existing.metadata.keepalive || meta.keepalive,
+        asLoggedInAccount: existing.metadata.asLoggedInAccount || meta.asLoggedInAccount,
+        getSendVariables: existing.metadata.getSendVariables || meta.getSendVariables,
+        headers: { ...existing.metadata.headers, ...meta.headers },
+      },
+    });
+  }
+
   const catalog: XApiCatalog = {
     generatedAt: new Date().toISOString(),
     origin,
@@ -1696,7 +1929,11 @@ export class CatalogIndex {
   private cachedBindings: Record<string, ProviderBinding> | null = null;
   private readonly enrichedCache = new Map<
     string,
-    { readonly variables: readonly string[]; readonly providedVariables: readonly string[] }
+    {
+      readonly variables: readonly string[];
+      readonly providedVariables: readonly string[];
+      readonly requiredArguments: readonly RequiredArgumentDef[];
+    }
   >();
 
   constructor(catalog: XApiCatalog, options?: { readonly cacheDir?: string }) {
@@ -1819,6 +2056,17 @@ export class CatalogIndex {
     };
   }
 
+  /** Merge additional discovered operations (e.g. from federated `chat.x.com` / `call.x.com` remotes). */
+  mergeOperations(ops: readonly DiscoveredGraphQLOperation[]): number {
+    let added = 0;
+    for (const op of ops) {
+      if (!this.exactOps.has(op.name)) added += 1;
+      this.exactOps.set(op.name, op);
+      this.lowerOps.set(op.name.toLowerCase(), op);
+    }
+    return added;
+  }
+
   /** Summary counts for diagnostics and logging. */
   stats(): {
     readonly build: string | null;
@@ -1829,7 +2077,7 @@ export class CatalogIndex {
   } {
     return {
       build: this.raw.build,
-      graphqlCount: this.raw.graphql.operations.length,
+      graphqlCount: this.exactOps.size,
       restCount: this.raw.rest.length,
       providerCount: Object.keys(this.cachedBindings ?? this.raw.providers ?? {}).length,
       generatedAt: this.raw.generatedAt,
@@ -1837,7 +2085,9 @@ export class CatalogIndex {
   }
 
   private withEnrichedArgs(op: DiscoveredGraphQLOperation): DiscoveredGraphQLOperation {
-    if (op.providedVariables && op.providedVariables.length > 0) return op;
+    const hasProviders = Boolean(op.providedVariables && op.providedVariables.length > 0);
+    const hasReqArgs = Boolean(op.requiredArguments && op.requiredArguments.length > 0);
+    if (hasProviders && hasReqArgs) return op;
     if (!this.bundlesDir) return op;
 
     let cached = this.enrichedCache.get(op.name);
@@ -1856,7 +2106,8 @@ export class CatalogIndex {
     return {
       ...op,
       variables: op.variables && op.variables.length > 0 ? op.variables : cached.variables,
-      providedVariables: cached.providedVariables,
+      providedVariables: hasProviders ? op.providedVariables : cached.providedVariables,
+      requiredArguments: hasReqArgs ? op.requiredArguments : cached.requiredArguments,
     };
   }
 }

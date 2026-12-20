@@ -2,6 +2,7 @@ export {
   CatalogIndex,
   discoverCatalog,
   discoverEntryUrl,
+  extractCallSiteMetadata,
   extractChunkRefs,
   extractOperationArgsFromSource,
   extractProviderBindings,
@@ -15,8 +16,29 @@ export {
   type OperationMetadata,
   type RequestHeaderTemplate,
   type RequestTemplate,
+  type RequiredArgumentDef,
   type XApiCatalog,
 } from "./catalog.ts";
+
+export {
+  DEFAULT_JUICEBOX_REALMS,
+  DEFAULT_XCALLS_BATCH_URL,
+  DEFAULT_XCALLS_MANIFEST_URL,
+  DEFAULT_XCHAT_MANIFEST_URL,
+  DEFAULT_XCHAT_MEDIA_BASE_URL,
+  DEFAULT_XCHAT_MEDIA_UPLOAD_URL,
+  DEFAULT_XCHAT_WS_URL,
+  discoverFederatedRemote,
+  loadFederatedCatalogFile,
+  parseFederatedChunkSignals,
+  parseFederatedManifest,
+  parseKotlinApolloOperations,
+  saveFederatedCatalogFile,
+  type DiscoverFederatedOptions,
+  type FederatedChunkSignals,
+  type FederatedRemoteCatalog,
+  type ParsedFederatedManifest,
+} from "./federated.ts";
 
 export {
   generateCatalogTypes,

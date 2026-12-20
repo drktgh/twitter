@@ -70,11 +70,19 @@ const raw = await client.graphql("ExploreNewsFeed", { variables: { restId: "123"
 | `client.bookmarks` | `list`, `search`, `add`, `remove`, `folders`, `folderTweets`, `addToFolder`/`removeFromFolder`, `createFolder`, `renameFolder`, `deleteFolder`, `clearAll` |
 | `client.lists` | `get`, `create`, `update`, `delete`, `tweets`, `members`, `subscribers`, `addMember`/`removeMember`, `owned`, `memberships`, `discover`, `search`, `pin`/`unpin`, `setBanner`/`deleteBanner` |
 | `client.notifications` | `list`, `detail`, `tweetNotifications`, `badgeCounts`, `restBadgeCounts`, `updateSettings`, `markSeen`, `stream` (LivePipeline SSE) |
-| `client.account` | `settings`, `updateSettings`, `updateProfile`, `verifyCredentials`, `elevate`, `listMultiAccounts`, `switchMultiAccount`, `logoutAllMultiAccounts` |
+| `client.account` | `settings`, `updateSettings`, `updateProfile`, `verifyCredentials`, `elevate`, `bindWebSession` (`ECDSA P-256` DER), `listMultiAccounts`, `switchMultiAccount`, `logoutAllMultiAccounts` |
+| `client.authority` | `viewer`, `claims` (13 tiers + `client_feature_switch` hydration), `standing`, `isDelegateAdmin` (`actAsAdminGateQuery`), `canEditTweet` (9 conditions), `canPerform` (18 `limited_actions`), `canModerateCommunity`, `canEditList`, delegate route gates |
 | `client.media` | `upload` (`upload.json` / `upload2.json`, retries, `AbortSignal`), `uploadFromUrl`, `setAltText`, `addSubtitles`, `deleteMediaTags` |
 | `client.trends` | `explore`, `trends`, `forYou`, `news` |
-| Extended & Streaming | `grok` (`chatStream` NDJSON), `dms` (`streamEvents` SSE), `communities`, `articles`, `drafts`, `notes`, `cashtags`, `spaces`, `safety`, `report`, `translate`, `topics`, `syndication`, `news`, `sports`, `elections`, `immersive` |
-| E2EE & Business | `xchat` (ECDH P-256 + AES-256-GCM + protobuf + keyregistry), `xcalls` (WebRTC WS signaling), `money`, `handles`, `studio`, `insights`, `subscriptions`, `premium`, `ads`, `devices`, `webpush`, `delegates`, `professional` |
+| Extended & Streaming | `grok` (`chatStream` NDJSON, `wss://grok.com`, `ws/bot/`, `ws/v1/stt`, `ws/app_chat/stream_audio`, gRPC-Web billing), `dms` (`streamEvents` SSE), `communities`, `articles`, `drafts`, `notes`, `cashtags`, `spaces` (Proxsee/GuestService/Janus WebRTC), `safety`, `report`, `translate`, `topics`, `syndication`, `news`, `sports`, `elections`, `immersive` |
+| E2EE & Business | `xchat` (federated `chat.x.com` crawler, 106 Kotlin Apollo ops, `wss://chat-ws.x.com/ws?token=`, Juicebox realms/WASM, keyregistry, ECDH/AES-GCM/protobuf), `xcalls` (federated `call.x.com`, 16 `xCalls*` ops, `/xcalls/batch` NDJSON), `money` (`money.x.com`/`payments-prod.x.com`), `handles`, `studio`, `insights`, `subscriptions`, `premium`, `ads`, `devices`, `webpush`, `delegates`, `professional` |
+
+## Errors, Authority & Native Protocols
+
+- **498-code error taxonomy (`XErrorCode`):** dynamic extraction via `extractErrorCodesFromSource()` plus structured `TwitterApiError` helpers (`isFatalAuth`, `requiresLogout`, `isBounced`, `bounceLocation`, `needsPasswordVerification`, `isDelegateNotPermitted`, `isEditIneligible`, `isDailyPostLimit`, `isSuspended`, `isRateLimited`).
+- **Auto re-auth & bouncer hooks:** `onPasswordRequired` auto-elevates on `410` and retries once; `onBounce` fires on `326`/`445` unless `deferBounceCheck: true`.
+- **gRPC-Web (`client.grpcWeb()`):** binary frame codec (`application/grpc-web+proto` / `+json`) with `GRPC_WEB_SERVICES` constants for Grok Billing, Commerce/Subscriptions, Auth, and XCalls.
+- **Federated discovery:** `client.xchat.discoverRemote()` / `client.xcalls.discoverRemote()` crawl live `chat.x.com/embed-v1.json` and `call.x.com/embed-v1.json` and merge discovered ops directly into `CatalogIndex`.
 
 ## Identities, Streaming & TLS Parity
 

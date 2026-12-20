@@ -163,10 +163,17 @@ export function generateCatalogTypes(
   lines.push("export interface GraphQLVariablesMap {");
   for (const op of catalog.graphql.operations) {
     const vars = op.variables ?? [];
+    const reqSet = new Set(
+      (op.requiredArguments ?? []).filter((a) => a.isConditionBoolean).map((a) => a.name),
+    );
     if (vars.length === 0) {
       lines.push(`  readonly ${quoteKey(op.name)}: Readonly<Record<string, unknown>>;`);
     } else {
-      const fields = vars.map((v) => `readonly ${quoteKey(v)}?: unknown`);
+      const fields = vars.map((v) =>
+        reqSet.has(v)
+          ? `readonly ${quoteKey(v)}: boolean`
+          : `readonly ${quoteKey(v)}?: unknown`,
+      );
       lines.push(`  readonly ${quoteKey(op.name)}: { ${fields.join("; ")} };`);
     }
   }

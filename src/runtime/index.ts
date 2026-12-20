@@ -7,6 +7,18 @@ export {
   type JetfuelDecodedStep,
 } from "./castle.ts";
 export {
+  GRPC_WEB_DATA_FRAME,
+  GRPC_WEB_SERVICES,
+  GRPC_WEB_TRAILER_FRAME,
+  callGrpcWeb,
+  decodeGrpcWebFrames,
+  encodeGrpcWebFrame,
+  extractEmbeddedProtoDescriptors,
+  type DecodedGrpcWebResponse,
+  type GrpcWebCallOptions,
+  type GrpcWebRestCaller,
+} from "./grpc-web.ts";
+export {
   detectBridgeCapabilities,
   resolveClientIdentity,
   type ClientIdentityPreset,

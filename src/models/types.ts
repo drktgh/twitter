@@ -69,6 +69,35 @@ export interface TweetTombstone {
   readonly raw: unknown;
 }
 
+export type LimitedActionType =
+  | "AddToBookmarks"
+  | "AddToMoment"
+  | "ConversationControls"
+  | "Delete"
+  | "EditTweet"
+  | "Embed"
+  | "HideCommunityTweet"
+  | "Highlight"
+  | "Like"
+  | "ListsAddRemove"
+  | "PinToProfile"
+  | "QuoteTweet"
+  | "Reply"
+  | "ReplyDownVote"
+  | "Retweet"
+  | "SendViaDm"
+  | "ShareTweetVia"
+  | "VoteOnPoll"
+  | (string & {});
+
+export interface TweetLimitedAction {
+  readonly type: LimitedActionType;
+  readonly headline: string | null;
+  readonly subtext: string | null;
+  readonly ctaType: string | null;
+  readonly raw: unknown;
+}
+
 export interface TweetVisibilityInterstitial {
   readonly text: string | null;
   readonly reason: string | null;
@@ -194,6 +223,9 @@ export interface Tweet {
   readonly isPreview?: boolean;
   readonly visibility?: TweetVisibilityInterstitial | null;
   readonly tombstone?: TweetTombstone | null;
+  readonly limitedActions?: readonly TweetLimitedAction[];
+  readonly conversationControlPolicy?: string | null;
+  readonly isStaleEdit?: boolean;
   readonly raw: unknown;
 }
 

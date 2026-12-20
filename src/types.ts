@@ -134,6 +134,15 @@ export interface LoginResult {
   readonly hasGuestToken: boolean;
 }
 
+/** Bounce / locked-account redirect notification emitted for error codes `326` and `445`. */
+export interface BounceInfo {
+  readonly code: number | null;
+  readonly location: string;
+  readonly notSuppressible: boolean;
+  readonly url: string;
+  readonly error: import("./errors.ts").TwitterApiError;
+}
+
 /** Options passed to `client.graphql(operationName, options)`. */
 export interface GraphQLCallOptions {
   readonly variables?: Readonly<Record<string, unknown>>;
@@ -148,6 +157,7 @@ export interface GraphQLCallOptions {
   readonly graphqlEndpoint?: string;
   readonly retryOnStale?: boolean;
   readonly requireAuth?: boolean;
+  readonly deferBounceCheck?: boolean;
 }
 
 /** Options passed to `client.rest(path, options)`. */
@@ -164,6 +174,7 @@ export interface RestCallOptions {
   readonly timeoutMs?: number;
   readonly signTransactionId?: boolean;
   readonly requireAuth?: boolean;
+  readonly deferBounceCheck?: boolean;
 }
 
 /** Configuration for {@link TwitterClient} and `createTwitterClient()`. */
@@ -218,6 +229,15 @@ export interface TwitterClientOptions {
   readonly catalogRefreshCooldownMs?: number;
   /** Optional observer invoked after every GraphQL or REST HTTP response. */
   readonly onResponse?: (info: ResponseHookInfo) => void;
+  /** Optional hook invoked when X returns a Bouncer / lock error (codes `326`, `445`). */
+  readonly onBounce?: (info: BounceInfo) => void | Promise<void>;
+  /** Optional hook invoked when X returns `410` (`PasswordVerificationRequired`). Return a password to auto-elevate and retry once. */
+  readonly onPasswordRequired?: (info: {
+    readonly url: string;
+    readonly error: import("./errors.ts").TwitterApiError;
+  }) => string | null | undefined | Promise<string | null | undefined>;
+  /** Defer automatic `onBounce` notifications globally (can be overridden per call). @defaultValue `false` */
+  readonly deferBounceCheck?: boolean;
   /** Whether to automatically retry HTTP `429` responses after waiting. @defaultValue `false` */
   readonly retryOnRateLimit?: boolean;
   /** Maximum automatic HTTP `429` retry attempts when `retryOnRateLimit` is `true`. @defaultValue `2` */

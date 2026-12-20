@@ -44,12 +44,20 @@ export type TweetThreadItem = string | (TweetCreateOptions & { readonly text: st
 export interface TweetsNamespace {
   get(
     tweetId: string,
-    options?: { readonly providers?: Readonly<Record<string, unknown>> },
+    options?: {
+      readonly withFocalTweet?: boolean;
+      readonly providers?: Readonly<Record<string, unknown>>;
+    },
   ): Promise<Tweet | null>;
   detail(
     tweetId: string,
     options?: {
+      readonly withFocalTweet?: boolean;
+      readonly withRuxInjections?: boolean;
       readonly withImmersiveTweet?: boolean;
+      readonly rankingMode?: "Relevance" | "Recency" | "Likes" | (string & {});
+      readonly referrer?: string;
+      readonly ruxContext?: string;
       readonly includeAds?: boolean;
       readonly providers?: Readonly<Record<string, unknown>>;
     },
@@ -154,7 +162,7 @@ function buildCreateVariables(
       : {}),
     ...(options.editTweetId
       ? { edit_options: { previous_tweet_id: options.editTweetId }, isEdit: true }
-      : {}),
+      : { isEdit: false }),
     ...(options.batch ? { batch_compose: options.batch } : {}),
     ...options.variables,
   };
@@ -201,7 +209,11 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
   const ns: TweetsNamespace = {
     async get(tweetId, options) {
       const raw = await core.graphql("TweetResultByRestId", {
-        variables: { tweetId, restId: tweetId },
+        variables: {
+          tweetId,
+          restId: tweetId,
+          withFocalTweet: options?.withFocalTweet ?? false,
+        },
         providers: options?.providers,
       });
       const node =
@@ -213,9 +225,14 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
     async detail(tweetId, options) {
       const raw = await core.graphql("TweetDetail", {
         variables: {
+          focalTweetId: tweetId,
           restId: tweetId,
-          withFocalTweet: true,
+          withFocalTweet: options?.withFocalTweet ?? true,
+          withRuxInjections: options?.withRuxInjections ?? false,
           withImmersiveTweet: options?.withImmersiveTweet ?? false,
+          rankingMode: options?.rankingMode ?? "Relevance",
+          ...(options?.referrer ? { referrer: options.referrer } : {}),
+          ...(options?.ruxContext ? { ruxContext: options.ruxContext } : {}),
         },
         providers: options?.providers,
       });

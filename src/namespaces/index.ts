@@ -11,6 +11,9 @@ export interface ClientCore {
     options?: GraphQLCallOptions,
   ): Promise<unknown>;
   rest(path: string, options?: RestCallOptions): Promise<unknown>;
+  grpcWeb(
+    options: import("../runtime/grpc-web.ts").GrpcWebCallOptions,
+  ): Promise<import("../runtime/grpc-web.ts").DecodedGrpcWebResponse>;
   streamNdjson<T = unknown>(req: StreamRequest): AsyncGenerator<T, void, void>;
   streamSse(req: StreamRequest): AsyncGenerator<SseEvent, void, void>;
   openWebSocket(

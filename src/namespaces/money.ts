@@ -1,5 +1,8 @@
 import type { ClientCore } from "./index.ts";
 
+export const X_MONEY_HOST = "https://money.x.com";
+export const X_PAYMENTS_HOST = "https://payments-prod.x.com";
+
 export interface MoneyAuthHeaders {
   readonly forwardedWith?: string;
   readonly authToken?: string;
@@ -15,6 +18,18 @@ function moneyHeaders(auth?: MoneyAuthHeaders): Record<string, string> {
 export interface MoneyNamespace {
   accessGate(): Promise<unknown>;
   createSessionAuthToken(providerTokens: unknown, auth?: MoneyAuthHeaders): Promise<unknown>;
+  refreshSessionAuthToken(providerTokens: unknown, auth?: MoneyAuthHeaders): Promise<unknown>;
+  sessionConfig(): Promise<unknown>;
+  sessionCreate(variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  paymentsRest(
+    path: string,
+    options?: {
+      readonly method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+      readonly host?: string;
+      readonly body?: unknown;
+      readonly auth?: MoneyAuthHeaders;
+    },
+  ): Promise<unknown>;
   likeTransferViewer(): Promise<unknown>;
   likeTransferRecipient(userId: string): Promise<unknown>;
   createLikeTransfer(
@@ -44,6 +59,28 @@ export function createMoneyNamespace(core: ClientCore): MoneyNamespace {
         requireAuth: true,
         headers: moneyHeaders(auth),
         variables: { provider_tokens: providerTokens },
+      }),
+    refreshSessionAuthToken: (providerTokens, auth) =>
+      core.graphql("paymentsSessionRefreshAuthTokenMutation", {
+        method: "POST",
+        requireAuth: true,
+        headers: moneyHeaders(auth),
+        variables: { provider_tokens: providerTokens },
+      }),
+    sessionConfig: () => core.graphql("xMoneySessionConfigQuery", { requireAuth: true }),
+    sessionCreate: (variables = {}) =>
+      core.graphql("xMoneySessionCreateMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables,
+      }),
+    paymentsRest: (path, options = {}) =>
+      core.rest(path, {
+        host: options.host ?? X_PAYMENTS_HOST,
+        method: options.method ?? "GET",
+        requireAuth: true,
+        headers: moneyHeaders(options.auth),
+        ...(options.body !== undefined ? { body: options.body, contentType: "json" } : {}),
       }),
     likeTransferViewer: () => core.graphql("likeTransferViewerQuery", { requireAuth: true }),
     likeTransferRecipient: (userId) =>

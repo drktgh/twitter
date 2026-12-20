@@ -83,3 +83,31 @@ Close every remaining live `x-web` op inside the shipped namespaces:
 - [x] Optional alternate client identities (mobile/TweetDeck profiles) where dynamically discoverable.
 - [x] BoringSSL / GREASE / JA4 TLS+HTTP2 transport parity track in `@drktgh/virtual` (`--features network-wreq` when CMake + C++ toolchain is available).
 - [x] TypeScript response-shape codegen from `x-apis.json` Relay fragments & Valibot schemas, plus automated live contract tests on X deployments.
+
+---
+
+## Milestone 7 — Live `x-web` Ground-Truth Alignment, Account Authority & Federated Bundles (`v0.3.0`)
+
+Address every gap, wire bug, and protocol correction verified directly against live cached `x-web` bundles in [RESEARCH.md](RESEARCH.md) Sections 6–9 (zero reliance on `emusks`):
+
+- [x] **Account authority, entitlements & standing layer:**
+  - Implement `ViewerClaimsQuery` / `viewerQuery` parser with all 13 subscription product buckets (`one_dollar`, `premium_{basic,standard,plus}`, `twitter_blue_legacy`, `verified_org_*`, `verified_org_*affiliate`), `holdsUnifiedPlan`, and `client_feature_switch/<flag>/<value>` claim hydration.
+  - Expose viewer standing flags (`isRestrictedSession`, `isActiveCreator`, `hasGraduatedAccess`, `isSuspended`, `isProtected`, `isBlueVerified`, `verifiedType`, `canAccessPayments`).
+  - Add `canEditTweet()` (9 exact `edit_control` + claim conditions) and `canPerform()` evaluating all 18 `limited_action_type` values, `conversation_control.policy`, `content_disclosure.ai_generated_disclosure.can_edit`, community `viewer_relationship.role`, and list `owner_results`.
+  - Add delegation admin gate (`actAsAdminGateQuery`, `asLoggedInAccount: true`) and blocked-surface awareness for delegates.
+- [x] **Canonical 498-code error, bounce & password re-auth engine:**
+  - Extract/maintain the full `XErrorCode` enum from `startup-*.js` (`0`–`506`).
+  - Add structured helpers on `TwitterApiError`: `isFatalAuth`, `isBounced`, `bounceLocation`, `bounceNotSuppressible`, `needsPasswordVerification`, `isDelegateNotPermitted`, `isEditIneligible`, `isDailyPostLimit`, `isSuspended`, `isRateLimited`.
+  - Wire automatic `410` password-reverify (`onPasswordRequired` -> `/1.1/account/verify_password.json`) and `326`/`445` bouncer (`onBounce`) hooks with `deferBounceCheck` and `teams_contributee_bounced` handling.
+- [x] **Live GraphQL wire fixes & AST required-argument / call-site metadata extraction:**
+  - Fix `tweets.detail()` (`focalTweetId`, `withRuxInjections`, `rankingMode`, `referrer`, `ruxContext`), `tweets.get()` (`withFocalTweet`), and `tweets.create()`/`createNote()` (`isEdit: false`).
+  - Extract all 59 required non-null `argumentDefinitions` booleans from Relay AST and enforce them in catalog codegen and runtime callers.
+  - Extract call-site `networkCacheConfig.metadata` (`forcePost`, `getSendVariables`, `keepalive`, `asLoggedInAccount`, per-call `headers` like `x-twitter-polling`) since static `params.metadata` is always `{}`.
+- [x] **Federated remote bundle crawler (`chat.x.com` & `call.x.com`):**
+  - Extend bundle discovery to fetch `https://chat.x.com/embed-v1.json` and `https://call.x.com/embed-v1.json` (`mf-manifest.json`, `remoteEntry.js`, and remote chunks).
+  - Replace placeholder XChat E2EE/Juicebox/protobuf (`wss://api.x.com/2/xchat/ws`, 4-field envelope) and XCalls WebRTC logic with the real remote wire protocols.
+- [x] **Real `x-web` native protocols:**
+  - Implement Periscope / Proxsee / GuestService / Janus Spaces & P2P WebRTC signaling (`proxseeSpacesLoginQuery`, `proxsee.pscp.tv/api/v2/*`, `guest.pscp.tv/api/v1/*`, Janus HTTP POST + 32s GET long-poll).
+  - Add `wss://grok.com` WebSocket transport (`xai-x-user` / `grok.bearer`, `x-xai-*` commerce headers) and a gRPC-Web client for the 26 embedded `.proto` `FileDescriptorProto`s (Grok Chat, Grok Billing, Commerce/Subscriptions, Auth).
+  - Implement `CreateWebSessionBind` (`ECDSA P-256 SHA-256` DER -> `x-twitter-session-{tokenhash,signature,timestamp}`).
+  - Update X Money defaults to real `x-web` hosts (`money.x.com` / `payments-prod.x.com`) with `x-xp-forwarded-with` / `x-xp-auth-token` headers.

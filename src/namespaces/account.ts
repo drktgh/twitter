@@ -1,3 +1,8 @@
+import {
+  buildWebSessionBindHeaders,
+  exportPublicKeySpkiBase64,
+  generateEcdsaSessionKeyPair,
+} from "../crypto/e2ee.ts";
 import { parseUser } from "../models/parsers.ts";
 import type { AccountSettings, MultiAccountEntry, User } from "../models/types.ts";
 import { getPath, type ClientCore } from "./index.ts";
@@ -20,6 +25,16 @@ export interface AccountNamespace {
   switchMultiAccount(userId: string): Promise<unknown>;
   /** Sign out of all attached multi-accounts (`/1.1/account/multi/logout_all.json`). */
   logoutAllMultiAccounts(): Promise<unknown>;
+  /**
+   * Bind the current web session using WebCrypto `ECDSA P-256 SHA-256` DER headers
+   * (`CreateWebSessionBind` + `x-twitter-session-{tokenhash,signature,timestamp}`).
+   */
+  bindWebSession(options?: {
+    readonly keyPair?: CryptoKeyPair;
+    readonly tokenHash?: string;
+    readonly timestampMs?: number;
+    readonly variables?: Readonly<Record<string, unknown>>;
+  }): Promise<{ readonly keyPair: CryptoKeyPair; readonly spkiBase64: string; readonly response: unknown }>;
 }
 
 function parseSettings(raw: unknown): AccountSettings {
@@ -128,6 +143,27 @@ export function createAccountNamespace(core: ClientCore): AccountNamespace {
         requireAuth: true,
         body: {},
       });
+    },
+
+    async bindWebSession(options = {}) {
+      const keyPair = options.keyPair ?? (await generateEcdsaSessionKeyPair());
+      const spkiBase64 = await exportPublicKeySpkiBase64(keyPair.publicKey);
+      const tokenHash = options.tokenHash ?? spkiBase64;
+      const headers = await buildWebSessionBindHeaders(
+        keyPair.privateKey,
+        tokenHash,
+        options.timestampMs,
+      );
+      const response = await core.graphql("CreateWebSessionBind", {
+        method: "POST",
+        requireAuth: true,
+        headers,
+        variables: {
+          public_key: spkiBase64,
+          ...options.variables,
+        },
+      });
+      return { keyPair, spkiBase64, response };
     },
   };
 }

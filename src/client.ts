@@ -27,6 +27,7 @@ import {
 } from "./errors.ts";
 import { createAccountNamespace, type AccountNamespace } from "./namespaces/account.ts";
 import { createArticlesNamespace, type ArticlesNamespace } from "./namespaces/articles.ts";
+import { createAuthorityNamespace, type AuthorityNamespace } from "./namespaces/authority.ts";
 import { createBookmarksNamespace, type BookmarksNamespace } from "./namespaces/bookmarks.ts";
 import {
   createAdsNamespace,
@@ -99,6 +100,11 @@ import {
 } from "./namespaces/xchat.ts";
 import { loginWithCastleJetfuel } from "./runtime/castle.ts";
 import {
+  callGrpcWeb,
+  type DecodedGrpcWebResponse,
+  type GrpcWebCallOptions,
+} from "./runtime/grpc-web.ts";
+import {
   detectBridgeCapabilities,
   resolveClientIdentity,
   type ResolvedClientIdentity,
@@ -145,13 +151,75 @@ function parseGraphQLErrors(body: unknown): readonly GraphQLErrorEntry[] {
   if (!Array.isArray(rawErrors)) return [];
   return rawErrors
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .map((item) => ({
-      message: typeof item.message === "string" ? item.message : "Unknown GraphQL error",
-      ...(typeof item.code === "number" ? { code: item.code } : {}),
-      ...(typeof item.kind === "string" ? { kind: item.kind } : {}),
-      ...(typeof item.name === "string" ? { name: item.name } : {}),
-      ...(Array.isArray(item.path) ? { path: item.path as readonly (string | number)[] } : {}),
-    }));
+    .map((item) => {
+      const ext =
+        item.extensions && typeof item.extensions === "object"
+          ? (item.extensions as Record<string, unknown>)
+          : undefined;
+      const bounceExt =
+        ext?.bounce && typeof ext.bounce === "object"
+          ? (ext.bounce as Record<string, unknown>)
+          : undefined;
+      const tracingExt =
+        ext?.tracing && typeof ext.tracing === "object"
+          ? (ext.tracing as Record<string, unknown>)
+          : undefined;
+      const code =
+        typeof item.code === "number"
+          ? item.code
+          : typeof ext?.code === "number"
+            ? ext.code
+            : undefined;
+      const kind =
+        typeof item.kind === "string"
+          ? item.kind
+          : typeof ext?.kind === "string"
+            ? ext.kind
+            : undefined;
+      const name =
+        typeof item.name === "string"
+          ? item.name
+          : typeof ext?.name === "string"
+            ? ext.name
+            : undefined;
+      const source = typeof ext?.source === "string" ? ext.source : undefined;
+      const bounceLocation =
+        typeof item.bounce_location === "string"
+          ? item.bounce_location
+          : typeof item.bounceDeeplink === "string"
+            ? item.bounceDeeplink
+            : typeof bounceExt?.bounce_location === "string"
+              ? bounceExt.bounce_location
+              : undefined;
+      const bounceNotSuppressible =
+        item.bounce_not_suppressible === true || bounceExt?.bounce_not_suppressible === true
+          ? true
+          : item.bounce_not_suppressible === false || bounceExt?.bounce_not_suppressible === false
+            ? false
+            : undefined;
+      const traceId =
+        typeof item.trace_id === "string"
+          ? item.trace_id
+          : typeof tracingExt?.trace_id === "string"
+            ? tracingExt.trace_id
+            : undefined;
+      const retryable = typeof item.retryable === "boolean" ? item.retryable : undefined;
+      const retryAfter = typeof item.retry_after === "number" ? item.retry_after : undefined;
+
+      return {
+        message: typeof item.message === "string" ? item.message : "Unknown GraphQL error",
+        ...(code !== undefined ? { code } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+        ...(name !== undefined ? { name } : {}),
+        ...(source !== undefined ? { source } : {}),
+        ...(Array.isArray(item.path) ? { path: item.path as readonly (string | number)[] } : {}),
+        ...(bounceLocation !== undefined ? { bounceLocation } : {}),
+        ...(bounceNotSuppressible !== undefined ? { bounceNotSuppressible } : {}),
+        ...(traceId !== undefined ? { traceId } : {}),
+        ...(retryable !== undefined ? { retryable } : {}),
+        ...(retryAfter !== undefined ? { retryAfter } : {}),
+      };
+    });
 }
 
 function buildUrlWithQuery(
@@ -244,6 +312,7 @@ export class TwitterClient implements AsyncDisposable {
   readonly webpush: WebPushNamespace;
   readonly delegates: DelegatesNamespace;
   readonly professional: ProfessionalNamespace;
+  readonly authority: AuthorityNamespace;
 
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
@@ -323,6 +392,7 @@ export class TwitterClient implements AsyncDisposable {
       featureFlags: this.flatFlags,
       graphql: (op, opts) => this.graphql(op, opts),
       rest: (path, opts) => this.rest(path, opts),
+      grpcWeb: (opts) => this.grpcWeb(opts),
       streamNdjson: (req) => this.streamNdjson(req),
       streamSse: (req) => this.streamSse(req),
       openWebSocket: (url, opts) => this.openWebSocket(url, opts),
@@ -379,6 +449,16 @@ export class TwitterClient implements AsyncDisposable {
     this.webpush = createWebPushNamespace(core);
     this.delegates = createDelegatesNamespace(core);
     this.professional = createProfessionalNamespace(core);
+    this.authority = createAuthorityNamespace(core, {
+      getActAsUserId: () => this.actAsUserId,
+      hydrateClaimFeatures: (claimFeatures) => {
+        const next: Record<string, unknown> = { ...this.flatFlags };
+        for (const [key, val] of Object.entries(claimFeatures)) {
+          next[key] = val === "true" ? true : val === "false" ? false : val;
+        }
+        this.flatFlags = next;
+      },
+    });
   }
 
   get isAuthenticated(): boolean {
@@ -606,7 +686,11 @@ export class TwitterClient implements AsyncDisposable {
     const maxWaitMs = this.options.maxRateLimitWaitMs ?? DEFAULT_MAX_RATE_LIMIT_WAIT_MS;
     const cooldownMs = this.options.catalogRefreshCooldownMs ?? DEFAULT_REFRESH_COOLDOWN_MS;
 
-    const attempt = async (allowStaleRetry: boolean, rateAttempt: number): Promise<unknown> => {
+    const attempt = async (
+      allowStaleRetry: boolean,
+      rateAttempt: number,
+      allowPasswordRetry: boolean,
+    ): Promise<unknown> => {
       const index = await this.ensureCatalog();
       const op = index.requireOperation(operationNameOrAliases);
       const isNonPersisted = !op.id && Boolean(op.text);
@@ -628,7 +712,16 @@ export class TwitterClient implements AsyncDisposable {
         overrides: options.providers,
       });
 
+      const conditionDefaults: Record<string, unknown> = {};
+      for (const reqArg of op.requiredArguments ?? []) {
+        if (reqArg.isConditionBoolean) {
+          conditionDefaults[reqArg.name] =
+            typeof reqArg.defaultValue === "boolean" ? reqArg.defaultValue : false;
+        }
+      }
+
       const mergedVariables = stripUndefined({
+        ...conditionDefaults,
         ...resolvedProviders,
         ...options.variables,
       });
@@ -720,7 +813,7 @@ export class TwitterClient implements AsyncDisposable {
           await new Promise((res) =>
             setTimeout(res, computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs)),
           );
-          return attempt(allowStaleRetry, rateAttempt + 1);
+          return attempt(allowStaleRetry, rateAttempt + 1, allowPasswordRetry);
         }
         throw new TwitterRateLimitError(
           gqlErrors[0]?.message ?? `GraphQL ${op.name} rate limited (HTTP 429)`,
@@ -744,6 +837,14 @@ export class TwitterClient implements AsyncDisposable {
           body: resp.json ?? resp.text,
           rateLimit,
         });
+        await this.maybeNotifyBounce(err, headers, options.deferBounceCheck);
+        if (allowPasswordRetry && err.needsPasswordVerification && this.options.onPasswordRequired) {
+          const password = await this.options.onPasswordRequired({ url: resp.url, error: err });
+          if (typeof password === "string" && password.length > 0) {
+            await this.account.elevate(password);
+            return attempt(allowStaleRetry, rateAttempt, false);
+          }
+        }
         const cooldownElapsed = Date.now() - this.lastCatalogRefreshMs >= cooldownMs;
         if (
           allowStaleRetry &&
@@ -753,7 +854,7 @@ export class TwitterClient implements AsyncDisposable {
           err.isLikelyStaleOperation
         ) {
           await this.refreshCatalog({ force: true });
-          return attempt(false, rateAttempt);
+          return attempt(false, rateAttempt, allowPasswordRetry);
         }
         throw err;
       }
@@ -761,7 +862,7 @@ export class TwitterClient implements AsyncDisposable {
       return options.raw ? resp : (resp.json ?? resp.text);
     };
 
-    return attempt(Boolean(this.runtime), 0);
+    return attempt(Boolean(this.runtime), 0, true);
   }
 
   /** Execute any REST request (`/1.1/*`, `/2/*`, `/i/api/*`, or custom `host`). */
@@ -807,7 +908,7 @@ export class TwitterClient implements AsyncDisposable {
       : 0;
     const maxWaitMs = this.options.maxRateLimitWaitMs ?? DEFAULT_MAX_RATE_LIMIT_WAIT_MS;
 
-    const execute = async (rateAttempt: number): Promise<unknown> => {
+    const execute = async (rateAttempt: number, allowPasswordRetry: boolean): Promise<unknown> => {
       const resp = await this.transport.request({
         method,
         url,
@@ -828,7 +929,7 @@ export class TwitterClient implements AsyncDisposable {
           await new Promise((res) =>
             setTimeout(res, computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs)),
           );
-          return execute(rateAttempt + 1);
+          return execute(rateAttempt + 1, allowPasswordRetry);
         }
         throw new TwitterRateLimitError(`REST ${method} ${path} rate limited (HTTP 429)`, {
           status: resp.status,
@@ -840,19 +941,38 @@ export class TwitterClient implements AsyncDisposable {
       }
 
       if (!resp.ok) {
-        throw new TwitterApiError(`REST ${method} ${path} failed with HTTP ${resp.status}`, {
+        const err = new TwitterApiError(`REST ${method} ${path} failed with HTTP ${resp.status}`, {
           status: resp.status,
           url: resp.url,
           errors: parseGraphQLErrors(resp.json),
           body: resp.json ?? resp.text,
           rateLimit,
         });
+        await this.maybeNotifyBounce(err, headers, options.deferBounceCheck);
+        if (
+          allowPasswordRetry &&
+          !path.includes("verify_password.json") &&
+          err.needsPasswordVerification &&
+          this.options.onPasswordRequired
+        ) {
+          const password = await this.options.onPasswordRequired({ url: resp.url, error: err });
+          if (typeof password === "string" && password.length > 0) {
+            await this.account.elevate(password);
+            return execute(rateAttempt, false);
+          }
+        }
+        throw err;
       }
 
       return options.raw ? resp : (resp.json ?? resp.text);
     };
 
-    return execute(0);
+    return execute(0, true);
+  }
+
+  /** Issue a unary gRPC-Web request (`application/grpc-web+proto` or `+json`). */
+  grpcWeb(options: GrpcWebCallOptions): Promise<DecodedGrpcWebResponse> {
+    return callGrpcWeb(this, options);
   }
 
   /** Stream newline-delimited JSON using headers signed by `@drktgh/virtual`. */
@@ -964,6 +1084,23 @@ export class TwitterClient implements AsyncDisposable {
     });
     this.flagsSnapshot = merged;
     this.flatFlags = flattenFeatureFlags(merged);
+  }
+
+  private async maybeNotifyBounce(
+    err: TwitterApiError,
+    headers: Readonly<Record<string, string>>,
+    deferCallOverride?: boolean,
+  ): Promise<void> {
+    if (!err.isBounced || !this.options.onBounce) return;
+    if (deferCallOverride ?? this.options.deferBounceCheck) return;
+    if (headers["x-web-auth-multi-user-id"]) return;
+    await this.options.onBounce({
+      code: err.primaryCode,
+      location: err.bounceLocation ?? "/account/access",
+      notSuppressible: err.bounceNotSuppressible,
+      url: err.url,
+      error: err,
+    });
   }
 
   private notifyResponse(method: string, resp: TransportResponse): RateLimitInfo {

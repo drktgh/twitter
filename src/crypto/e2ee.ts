@@ -202,3 +202,95 @@ export function decodeProtoFields(bytes: Uint8Array): readonly ProtoFieldValue[]
 
   return fields;
 }
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return btoa(binary);
+}
+
+function encodeAsn1Int(raw: Uint8Array): Uint8Array {
+  let start = 0;
+  while (start < raw.byteLength - 1 && raw[start] === 0) start += 1;
+  const trimmed = raw.subarray(start);
+  const needsZero = ((trimmed[0] ?? 0) & 0x80) !== 0;
+  const len = trimmed.byteLength + (needsZero ? 1 : 0);
+  const out = new Uint8Array(2 + len);
+  out[0] = 0x02;
+  out[1] = len;
+  if (needsZero) {
+    out[2] = 0x00;
+    out.set(trimmed, 3);
+  } else {
+    out.set(trimmed, 2);
+  }
+  return out;
+}
+
+/**
+ * Convert a 64-byte IEEE P1363 ECDSA P-256 signature (`r || s`, returned by WebCrypto)
+ * to ASN.1 DER format expected by X's `CreateWebSessionBind` / `x-twitter-session-signature`.
+ */
+export function rawEcdsaToDer(rawSignature: Uint8Array): Uint8Array {
+  if (rawSignature.byteLength !== 64) {
+    throw new RangeError(`Expected 64-byte ECDSA P-256 signature, got ${rawSignature.byteLength}`);
+  }
+  const r = encodeAsn1Int(rawSignature.subarray(0, 32));
+  const s = encodeAsn1Int(rawSignature.subarray(32, 64));
+  const bodyLen = r.byteLength + s.byteLength;
+  const der = new Uint8Array(2 + bodyLen);
+  der[0] = 0x30;
+  der[1] = bodyLen;
+  der.set(r, 2);
+  der.set(s, 2 + r.byteLength);
+  return der;
+}
+
+/** Generate an ECDSA P-256 keypair for X Web Session Binding (`CreateWebSessionBind`). */
+export async function generateEcdsaSessionKeyPair(): Promise<CryptoKeyPair> {
+  return crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+}
+
+/** Export an ECDSA P-256 public key as base64-encoded SPKI bytes. */
+export async function exportPublicKeySpkiBase64(publicKey: CryptoKey): Promise<string> {
+  const spki = await crypto.subtle.exportKey("spki", publicKey);
+  return bytesToBase64(new Uint8Array(spki));
+}
+
+/** Sign a UTF-8 message with ECDSA P-256 SHA-256 and return a base64 DER signature. */
+export async function signSessionBindMessage(
+  privateKey: CryptoKey,
+  message: string,
+): Promise<string> {
+  const data = new TextEncoder().encode(message);
+  const raw = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, data);
+  return bytesToBase64(rawEcdsaToDer(new Uint8Array(raw)));
+}
+
+/**
+ * Build the `x-twitter-session-{tokenhash,signature,timestamp}` attestation headers
+ * used by `CreateWebSessionBind` (`ECDSA P-256 SHA-256` DER).
+ */
+export async function buildWebSessionBindHeaders(
+  privateKey: CryptoKey,
+  tokenHash: string,
+  timestampMs: number = Date.now(),
+): Promise<{
+  readonly "x-twitter-session-tokenhash": string;
+  readonly "x-twitter-session-signature": string;
+  readonly "x-twitter-session-timestamp": string;
+}> {
+  const ts = String(Math.trunc(timestampMs));
+  const signature = await signSessionBindMessage(privateKey, `${tokenHash}:${ts}`);
+  return {
+    "x-twitter-session-tokenhash": tokenHash,
+    "x-twitter-session-signature": signature,
+    "x-twitter-session-timestamp": ts,
+  };
+}

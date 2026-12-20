@@ -11,6 +11,7 @@ import type {
   TweetCommunityNote,
   TweetDisclosure,
   TweetEditControl,
+  TweetLimitedAction,
   TweetMedia,
   TweetMediaVariant,
   TweetMentionEntity,
@@ -521,6 +522,26 @@ function parseEntities(
   return { urls, hashtags, mentions };
 }
 
+export function parseLimitedActions(raw: unknown): readonly TweetLimitedAction[] {
+  const rec = asRec(raw);
+  const items = asArr(rec?.limited_actions ?? (Array.isArray(raw) ? raw : undefined));
+  const out: TweetLimitedAction[] = [];
+  for (const item of items) {
+    const entry = asRec(item);
+    const type = str(entry?.limited_action_type);
+    if (!type) continue;
+    const prompt = asRec(entry?.prompt);
+    out.push({
+      type,
+      headline: str(path(prompt, "headline", "text")) ?? str(prompt?.headline),
+      subtext: str(path(prompt, "subtext", "text")) ?? str(prompt?.subtext),
+      ctaType: str(prompt?.cta_type),
+      raw: item,
+    });
+  }
+  return out;
+}
+
 export interface ParseTweetOptions {
   readonly includeTombstones?: boolean;
 }
@@ -532,6 +553,7 @@ export function parseTweet(raw: unknown, options: ParseTweetOptions = {}): Tweet
 
   let visibility: TweetVisibilityInterstitial | null = null;
   let isPreview = false;
+  const limitedActions: TweetLimitedAction[] = [];
   let target: Rec | null = wrapper;
 
   // Unwrap outer `result` / `tweet` envelopes while capturing visibility & preview metadata.
@@ -545,6 +567,9 @@ export function parseTweet(raw: unknown, options: ParseTweetOptions = {}): Tweet
           reason: str(interstitial.reason) ?? str(interstitial.displayType),
           raw: interstitial,
         };
+      }
+      if (target.limited_action_results) {
+        limitedActions.push(...parseLimitedActions(target.limited_action_results));
       }
       target = asRec(target.tweet) ?? target;
       continue;
@@ -628,6 +653,14 @@ export function parseTweet(raw: unknown, options: ParseTweetOptions = {}): Tweet
   const viewsRec = asRec(node.views);
   const counts = asRec(node.counts) ?? {};
 
+  if (node.limited_action_results) {
+    limitedActions.push(...parseLimitedActions(node.limited_action_results));
+  }
+  const conversationControlPolicy =
+    str(path(node, "conversation_control", "policy")) ??
+    str(path(legacy, "conversation_control", "policy"));
+  const isStaleEdit = bool(node.is_stale_edit);
+
   return {
     id,
     text,
@@ -664,6 +697,9 @@ export function parseTweet(raw: unknown, options: ParseTweetOptions = {}): Tweet
     article,
     ...(isPreview ? { isPreview: true } : {}),
     ...(visibility ? { visibility } : {}),
+    ...(limitedActions.length > 0 ? { limitedActions } : {}),
+    ...(conversationControlPolicy ? { conversationControlPolicy } : {}),
+    ...(isStaleEdit ? { isStaleEdit: true } : {}),
     raw,
   };
 }
