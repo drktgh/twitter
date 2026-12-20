@@ -1,38 +1,54 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
- * Account — Notifications timeline, badge counts, mark seen, account settings, and profile updates.
+ * Account — Notifications timeline, unread badge counts, mark seen,
+ * account settings, and profile updates.
  *
  * Run with:
- *   bun run examples/account/notifications-and-settings.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/account/notifications-and-settings.ts
  */
-const { client } = createDemoClient();
-
-const allNotifs = await client.notifications.list({ timelineType: "All", count: 10 });
-const mentions = await client.notifications.list({ timelineType: "Mentions", count: 10 });
-const badges = await client.notifications.badgeCounts();
-await client.notifications.markSeen("notif_cursor_1", { timelineType: "All", count: 10 });
-
-printSection("Notifications", {
-  all: allNotifs.items.map((n) => ({ id: n.id, message: n.message, icon: n.icon })),
-  mentionsCount: mentions.items.length,
-  badges,
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
 });
+
+const [allNotifs, mentions, badges] = await Promise.all([
+  client.notifications.list({ timelineType: "All", count: 20 }),
+  client.notifications.list({ timelineType: "Mentions", count: 20 }),
+  client.notifications.badgeCounts(),
+]);
+
+if (allNotifs.cursorTop) {
+  await client.notifications.markSeen(allNotifs.cursorTop, { timelineType: "All", count: 20 });
+}
 
 const verified = await client.account.verifyCredentials();
 const settings = await client.account.settings();
+
 await client.account.updateSettings({ lang: "en" });
 await client.account.updateProfile({
-  name: "Demo Viewer",
-  description: "Updated bio (offline demo)",
-  location: "Localhost",
+  name: "Tiger Man",
+  description: "I love tigers and dynamic APIs.",
+  location: "Jakarta",
 });
 
-printSection("Account", {
-  verifiedUser: verified?.username,
-  settings: {
-    screenName: settings.screenName,
-    language: settings.language,
-    protected: settings.protected,
-  },
-});
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      notifications: {
+        all: allNotifs.items.length,
+        mentions: mentions.items.length,
+        badges,
+      },
+      account: {
+        verifiedUser: verified?.username,
+        screenName: settings.screenName,
+        language: settings.language,
+        protected: settings.protected,
+      },
+    },
+    null,
+    2,
+  )}\n`,
+);

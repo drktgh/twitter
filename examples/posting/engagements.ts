@@ -1,30 +1,42 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
- * Posting — Read a tweet & thread replies, like/unlike, retweet/unretweet, and list engagers.
+ * Posting — Fetch a tweet & its replies, like/unlike, retweet/unretweet, and list engagers.
  *
  * Run with:
- *   bun run examples/posting/engagements.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/posting/engagements.ts
  */
-const { client } = createDemoClient();
-
-const single = await client.tweets.get("555");
-const detail = await client.tweets.detail("555");
-printSection("Tweet & detail", {
-  single: { id: single?.id, text: single?.text },
-  focal: detail.tweet?.id,
-  replyCount: detail.replies.length,
-  firstReply: detail.replies[0]?.text,
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
 });
 
-await client.tweets.like("555");
-await client.tweets.unlike("555");
-await client.tweets.retweet("555");
-await client.tweets.unretweet("555");
+const tweetId = process.env.X_TWEET_ID ?? "1955729375623549327";
 
-const favoriters = await client.tweets.favoriters("555", { count: 10 });
-const retweeters = await client.tweets.retweeters("555", { count: 10 });
-printSection("Engagers", {
-  favoriters: favoriters.items.map((u) => u.username),
-  retweeters: retweeters.items.map((u) => u.username),
-});
+const single = await client.tweets.get(tweetId);
+const detail = await client.tweets.detail(tweetId);
+
+await client.tweets.like(tweetId);
+await client.tweets.retweet(tweetId);
+
+const [favoriters, retweeters] = await Promise.all([
+  client.tweets.favoriters(tweetId, { count: 20 }),
+  client.tweets.retweeters(tweetId, { count: 20 }),
+]);
+
+await client.tweets.unretweet(tweetId);
+await client.tweets.unlike(tweetId);
+
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      tweet: single ? { id: single.id, author: single.author?.username, text: single.text } : null,
+      replyCount: detail.replies.length,
+      favoriters: favoriters.items.map((u) => u.username),
+      retweeters: retweeters.items.map((u) => u.username),
+    },
+    null,
+    2,
+  )}\n`,
+);

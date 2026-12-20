@@ -1,46 +1,38 @@
-import { existsSync } from "node:fs";
 import { createTwitterClient, resolveProvidedVariables } from "../../src/index.ts";
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
 
 /**
- * Discovery — Inspect the live `x-web` catalog and `__relay_internal__pv__*` resolution.
+ * Discovery — Inspect the live discovered `x-web` API catalog and see how Relay
+ * `__relay_internal__pv__*` provider flags are resolved dynamically.
  *
- * Run offline (synthetic catalog):
- *   bun run examples/discovery/inspect-catalog.ts
- *
- * Run against a real cached `x-apis.json`:
+ * Run with:
  *   X_CACHE_DIR=../virtual/apps/com/x/www/.cache bun run examples/discovery/inspect-catalog.ts
  */
-const cacheDir = process.env.X_CACHE_DIR;
-const hasLiveCatalog = cacheDir ? existsSync(`${cacheDir}/x-apis.json`) : false;
-
-const { client: demoClient } = createDemoClient();
-const client = hasLiveCatalog && cacheDir ? createTwitterClient({ cacheDir }) : demoClient;
-const catalog = await client.ensureCatalog();
-
-printSection(
-  `Catalog stats (${hasLiveCatalog ? "cached live x-apis.json" : "offline demo"})`,
-  catalog.stats(),
-);
-
-const matches = catalog.search("Bookmark");
-printSection(
-  "Search('Bookmark') GraphQL ops",
-  matches.graphql.map((op) => `${op.name} [${op.kind} ${op.request.method}]`),
-);
-
-const fav = catalog.getOperation("FavoriteTweet");
-printSection("FavoriteTweet resolved template", {
-  id: fav?.id,
-  method: fav?.request.method,
-  url: fav?.url,
+await using client = createTwitterClient({
+  cacheDir: process.env.X_CACHE_DIR ?? ".cache",
 });
 
-const resolvedProviders = resolveProvidedVariables(
-  fav?.providedVariables ?? [
-    "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider",
-    "__relay_internal__pv__replydownvoteenabledrelayprovider",
-  ],
-  { isLoggedIn: true, flags: demoClient.featureFlags },
+const catalog = await client.ensureCatalog();
+const bookmarkOps = catalog.search("Bookmark");
+const favOp = catalog.getOperation("FavoriteTweet");
+
+const resolvedProviders = resolveProvidedVariables(favOp?.providedVariables ?? [], {
+  isLoggedIn: client.isAuthenticated,
+  flags: client.featureFlags,
+});
+
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      stats: catalog.stats(),
+      bookmarkOperations: bookmarkOps.graphql.map(
+        (op) => `${op.name} [${op.kind} ${op.request.method ?? "?"}]`,
+      ),
+      favoriteTweet: favOp
+        ? { id: favOp.id, method: favOp.request.method, url: favOp.url }
+        : null,
+      resolvedProviders,
+    },
+    null,
+    2,
+  )}\n`,
 );
-printSection("Resolved Relay provider variables", resolvedProviders);

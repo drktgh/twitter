@@ -1,33 +1,46 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
  * Reading — Search tweets (`Top`, `Latest`, `Media`), typeahead, explore, and trends.
  *
  * Run with:
- *   bun run examples/reading/search-and-trends.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/reading/search-and-trends.ts
  */
-const { client } = createDemoClient();
-
-const topHits = await client.search.tweets("typescript virtual", { product: "Top", count: 5 });
-const latestHits = await client.search.tweets("typescript virtual", { product: "Latest", count: 5 });
-const mediaHits = await client.search.tweets("rust v8", { product: "Media", count: 5 });
-const typeahead = await client.search.typeahead("drktgh");
-
-printSection("Search results", {
-  top: topHits.items.map((t) => ({ id: t.id, text: t.text })),
-  latestCount: latestHits.items.length,
-  mediaCount: mediaHits.items.length,
-  typeahead,
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
 });
 
-const trends = await client.trends.trends({ count: 10 });
-const forYou = await client.trends.forYou({ count: 10 });
-const explore = await client.trends.explore();
-const news = await client.trends.news("topic_demo_1", { limit: 5 });
+const [topHits, latestHits, mediaHits, typeahead] = await Promise.all([
+  client.search.tweets("typescript", { product: "Top", count: 10 }),
+  client.search.tweets("typescript", { product: "Latest", count: 10 }),
+  client.search.tweets("tigers", { product: "Media", count: 10 }),
+  client.search.typeahead("tigerman"),
+]);
 
-printSection("Trends & Explore", {
-  trends: trends.items.map((t) => ({ rank: t.rank, name: t.name, context: t.context })),
-  forYouCount: forYou.items.length,
-  hasExplore: Boolean(explore),
-  news,
-});
+const [trends, forYou, explore, news] = await Promise.all([
+  client.trends.trends({ count: 10 }),
+  client.trends.forYou({ count: 10 }),
+  client.trends.explore(),
+  client.trends.news("1894012345678901234", { limit: 5 }),
+]);
+
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      search: {
+        top: topHits.items.length,
+        latest: latestHits.items.length,
+        media: mediaHits.items.length,
+        typeahead,
+      },
+      trends: trends.items.map((item) => ({ rank: item.rank, name: item.name, context: item.context })),
+      forYouCount: forYou.items.length,
+      hasExplore: Boolean(explore),
+      news,
+    },
+    null,
+    2,
+  )}\n`,
+);

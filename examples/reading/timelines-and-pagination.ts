@@ -1,34 +1,39 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
  * Reading — Home & latest timelines with two-page cursor pagination.
  *
  * Run with:
- *   bun run examples/reading/timelines-and-pagination.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/reading/timelines-and-pagination.ts
  */
-const { client } = createDemoClient();
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
+});
 
-const page1 = await client.timelines.home({ count: 2 });
-const seenIds = page1.items.map((t) => t.id);
+const page1 = await client.timelines.home({ count: 20 });
+const seenTweetIds = page1.items.map((tweet) => tweet.id);
 
 const page2 = page1.cursorBottom
   ? await client.timelines.home({
-      count: 2,
+      count: 20,
       cursor: page1.cursorBottom,
-      seenTweetIds: seenIds,
+      seenTweetIds,
     })
   : { items: [], cursorBottom: null };
 
-printSection("Home timeline pagination", {
-  page1Count: page1.items.length,
-  page1Cursor: page1.cursorBottom,
-  page2Count: page2.items.length,
-  page2Tweets: page2.items.map((t) => ({ id: t.id, text: t.text })),
-  page2Cursor: page2.cursorBottom,
-});
+const latest = await client.timelines.homeLatest({ count: 20, enableRanking: false });
 
-const latest = await client.timelines.homeLatest({ count: 5, enableRanking: false });
-printSection("Home Latest", {
-  count: latest.items.length,
-  authors: latest.items.map((t) => t.author?.username),
-});
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      page1Count: page1.items.length,
+      page2Count: page2.items.length,
+      nextCursor: page2.cursorBottom,
+      latestCount: latest.items.length,
+    },
+    null,
+    2,
+  )}\n`,
+);

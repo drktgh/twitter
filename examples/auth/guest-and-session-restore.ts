@@ -1,47 +1,29 @@
-import type { StorageState } from "@drktgh/virtual";
 import { createTwitterClient } from "../../src/index.ts";
-import { BOGUS_CREDENTIALS, createDemoClient, printSection } from "../_shared/demo-env.ts";
 
 /**
- * Auth — Guest browsing, saved session file restore, and raw `StorageState` import.
+ * Auth — Guest browsing, restoring from a saved session file, and reusing an exported
+ * `StorageState` snapshot across client instances.
  *
  * Run with:
  *   bun run examples/auth/guest-and-session-restore.ts
  */
-const guestDemo = createDemoClient({ isAuthenticated: false });
-const guestLogin = await guestDemo.client.login({ guest: true });
-printSection("Guest mode", guestLogin);
 
-const publicUser = await guestDemo.client.users.getByUsername("drktgh_demo");
-printSection("Public profile fetched as guest", {
-  username: publicUser?.username,
-  followers: publicUser?.stats.followers,
-});
+// 1. Guest session (no account credentials required).
+await using guestClient = createTwitterClient({ cacheDir: ".cache" });
+await guestClient.login({ guest: true });
 
-const fakeStorageState: StorageState = {
-  cookies: {
-    entries: [
-      {
-        name: "auth_token",
-        value: BOGUS_CREDENTIALS.authToken,
-        domain: "x.com",
-        path: "/",
-        host_only: false,
-        http_only: true,
-        secure: true,
-        same_site: "none",
-        expires_ms: Date.now() + 86_400_000,
-      },
-    ],
-  },
-  storage: {},
-};
+const publicProfile = await guestClient.users.getByUsername("x");
+process.stdout.write(
+  `Guest lookup -> @${publicProfile?.username ?? "?"} (${publicProfile?.stats.followers ?? 0} followers)\n`,
+);
 
-const sessionDemo = createDemoClient();
-const byPath = await sessionDemo.client.login({ sessionPath: ".cache/bogus-session.json" });
-const byState = await sessionDemo.client.login({ storageState: fakeStorageState });
-printSection("Session restore modes (offline demo)", { byPath, byState });
+// 2. Restore from a previously saved session file.
+await using fileClient = createTwitterClient({ cacheDir: ".cache" });
+await fileClient.login({ sessionPath: process.env.X_SESSION_PATH ?? ".cache/session.json" });
+const exportedState = await fileClient.exportSession();
 
-// A live client lazily boots `@drktgh/virtual` only when a request/login runs.
-const liveClient = createTwitterClient({ cacheDir: ".cache" });
-printSection("Lazy live client", { isAuthenticated: liveClient.isAuthenticated });
+// 3. Rehydrate another client instance directly from the in-memory `StorageState`.
+await using restoredClient = createTwitterClient({ cacheDir: ".cache" });
+await restoredClient.login({ storageState: exportedState });
+const me = await restoredClient.users.viewer();
+process.stdout.write(`Restored session -> @${me?.username ?? "unknown"}\n`);

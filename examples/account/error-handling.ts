@@ -4,65 +4,47 @@ import {
   TwitterCatalogError,
   createTwitterClient,
 } from "../../src/index.ts";
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
 
 /**
- * Account — Catching and inspecting typed errors (`TwitterCatalogError`, `TwitterApiError`,
- * and `TwitterAuthError`).
+ * Account — Handling `TwitterCatalogError`, `TwitterApiError`, and `TwitterAuthError`.
  *
  * Run with:
- *   bun run examples/account/error-handling.ts
+ *   X_CACHE_DIR=../virtual/apps/com/x/www/.cache bun run examples/account/error-handling.ts
  */
-const { client } = createDemoClient({
-  overrideHandler: (req) => {
-    if (req.url.includes("FavoriteTweet")) {
-      return {
-        status: 404,
-        json: { errors: [{ message: "Persisted query not found", code: 34 }] },
-      };
-    }
-    return null;
-  },
+await using client = createTwitterClient({
+  cacheDir: process.env.X_CACHE_DIR ?? ".cache",
 });
 
-const results: Record<string, unknown> = {};
-
-// 1. Unknown GraphQL operation -> TwitterCatalogError with suggestions.
+// 1. Missing session file -> TwitterAuthError
 try {
+  await client.login({ sessionPath: ".cache/missing-session.json" });
+} catch (err) {
+  if (err instanceof TwitterAuthError) {
+    process.stdout.write(`Auth error (${err.code}): ${err.message}\n`);
+  }
+}
+
+// 2. Unknown GraphQL operation -> TwitterCatalogError with closest suggestions
+try {
+  await client.ensureCatalog();
   await client.graphql("FavoriteMissingOp");
 } catch (err) {
   if (err instanceof TwitterCatalogError) {
-    results.catalogError = {
-      code: err.code,
-      message: err.message,
-      suggestions: err.suggestions,
-    };
+    process.stdout.write(
+      `Catalog error (${err.code}): ${err.message} | suggestions=${err.suggestions.join(", ")}\n`,
+    );
   }
 }
 
-// 2. Stale persisted query ID -> TwitterApiError with `isLikelyStaleOperation: true`.
+// 3. HTTP / GraphQL errors -> TwitterApiError (auto-refreshes once if stale queryId)
 try {
-  await client.tweets.like("555");
+  await client.tweets.like("1955729375623549327");
 } catch (err) {
   if (err instanceof TwitterApiError) {
-    results.apiError = {
-      code: err.code,
-      status: err.status,
-      message: err.message,
-      isLikelyStaleOperation: err.isLikelyStaleOperation,
-      errorCodes: err.errors.map((e) => e.code),
-    };
+    process.stdout.write(
+      `API error (HTTP ${err.status}, stale=${err.isLikelyStaleOperation}): ${err.message}\n`,
+    );
+  } else if (err instanceof TwitterAuthError) {
+    process.stdout.write(`Sign in first before liking tweets: ${err.message}\n`);
   }
 }
-
-// 3. Missing session file on live client -> TwitterAuthError.
-const liveClient = createTwitterClient({ cacheDir: ".cache" });
-try {
-  await liveClient.login({ sessionPath: ".cache/definitely-missing-session.json" });
-} catch (err) {
-  if (err instanceof TwitterAuthError) {
-    results.authError = { code: err.code, message: err.message };
-  }
-}
-
-printSection("Structured error handling", results);

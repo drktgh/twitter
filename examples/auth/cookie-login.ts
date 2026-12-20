@@ -1,32 +1,29 @@
-import { BOGUS_CREDENTIALS, createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
- * Auth — Sign in using an existing `auth_token` (and optional `ct0`) cookie.
- *
- * Offline demo by default with bogus values. For live X via `@drktgh/virtual`:
- *   await using client = createTwitterClient({ cacheDir: ".cache" });
- *   await client.login({ authToken: process.env.X_AUTH_TOKEN ?? "" });
+ * Auth — Sign in using an existing `auth_token` (and optional `ct0`) cookie,
+ * fetch the signed-in account, and save the session for later reuse.
  *
  * Run with:
- *   bun run examples/auth/cookie-login.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/auth/cookie-login.ts
  */
-const { client, requests } = createDemoClient();
+await using client = createTwitterClient({ cacheDir: ".cache" });
 
 const loginResult = await client.login({
-  authToken: BOGUS_CREDENTIALS.authToken,
-  ct0: BOGUS_CREDENTIALS.ct0,
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
 });
-printSection("Login result", loginResult);
 
 const viewer = await client.users.viewer();
-printSection("Viewer profile", {
-  isAuthenticated: client.isAuthenticated,
-  id: viewer?.id,
-  username: viewer?.username,
-  name: viewer?.name,
-});
+await client.saveSession(".cache/session.json");
 
-printSection(
-  "Dispatched requests",
-  requests.map((r) => `${r.method} ${r.url.split("?")[0]}`),
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      loginResult,
+      viewer: viewer ? { id: viewer.id, username: viewer.username, name: viewer.name } : null,
+    },
+    null,
+    2,
+  )}\n`,
 );

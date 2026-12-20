@@ -1,35 +1,40 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { readFileSync } from "node:fs";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
  * Posting — Chunked media upload (`INIT` -> `APPEND` -> `FINALIZE` -> `setAltText`)
  * attached directly to a new tweet.
  *
  * Run with:
- *   bun run examples/posting/media-upload.ts
+ *   X_AUTH_TOKEN=your_token X_IMAGE_PATH=./tiger.png bun run examples/posting/media-upload.ts
  */
-const { client, requests } = createDemoClient();
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
+});
 
-// 5 KB bogus payload split into 2 KB chunks to demonstrate multi-segment APPEND.
-const fakeImageBytes = new Uint8Array(5 * 1024).fill(0x42);
+const imagePath = process.env.X_IMAGE_PATH ?? "./tiger.png";
+const imageBytes = readFileSync(imagePath);
 
-const upload = await client.media.upload(fakeImageBytes, {
+const uploaded = await client.media.upload(imageBytes, {
   mimeType: "image/png",
   category: "tweet_image",
-  altText: "Demo placeholder image uploaded in chunks",
-  chunkSizeBytes: 2 * 1024,
-});
-printSection("Upload result", {
-  mediaId: upload.mediaId,
-  size: upload.size,
-  expiresAfterSecs: upload.expiresAfterSecs,
+  altText: "Tiger resting in tall grass at golden hour",
 });
 
-const tweet = await client.tweets.create("Posting with chunked media attached!", {
-  mediaIds: [upload.mediaId],
+const tweet = await client.tweets.create("Caught this shot right before sunset 🐅", {
+  mediaIds: [uploaded.mediaId],
 });
-printSection("Tweet with media", { id: tweet?.id, text: tweet?.text });
 
-printSection(
-  "Upload + tweet sequence",
-  requests.map((r) => `${r.method} ${r.url}`),
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      mediaId: uploaded.mediaId,
+      size: uploaded.size,
+      tweetId: tweet?.id,
+    },
+    null,
+    2,
+  )}\n`,
 );

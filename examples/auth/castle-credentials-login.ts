@@ -1,29 +1,30 @@
-import { BOGUS_CREDENTIALS, createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
- * Auth — Dynamic Castle SDK (`createRequestToken`) + Jetfuel SDUI credentials login.
- *
- * Runs offline here with bogus credentials. On a live `@drktgh/virtual` client, omit
- * `transport`/`catalog` so Castle tokens are minted in-process without Chrome:
- *   await using client = createTwitterClient({ cacheDir: ".cache" });
- *   await client.login({
- *     username: process.env.X_USERNAME ?? "",
- *     password: process.env.X_PASSWORD ?? "",
- *     email: process.env.X_EMAIL,
- *   });
- *   await client.saveSession(".cache/session.json");
+ * Auth — Sign in with username/password via dynamic Castle (`createRequestToken`)
+ * and Jetfuel SDUI directly inside `@drktgh/virtual` (no Chrome required).
  *
  * Run with:
- *   bun run examples/auth/castle-credentials-login.ts
+ *   X_USERNAME=tigerman X_PASSWORD=ilovetigers bun run examples/auth/castle-credentials-login.ts
  */
-const { client } = createDemoClient();
+await using client = createTwitterClient({ cacheDir: ".cache" });
 
-const result = await client.login({
-  username: BOGUS_CREDENTIALS.username,
-  password: BOGUS_CREDENTIALS.password,
-  email: BOGUS_CREDENTIALS.email,
+const loginResult = await client.login({
+  username: process.env.X_USERNAME ?? "tigerman",
+  password: process.env.X_PASSWORD ?? "ilovetigers",
+  email: process.env.X_EMAIL ?? "tigerman@example.com",
 });
-printSection("Castle + Jetfuel login result (offline demo)", result);
+
+await client.saveSession(".cache/session.json");
 
 const me = await client.users.viewer();
-printSection("Signed-in viewer", { id: me?.id, username: me?.username });
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      loginResult,
+      viewer: me ? { id: me.id, username: me.username, name: me.name } : null,
+    },
+    null,
+    2,
+  )}\n`,
+);

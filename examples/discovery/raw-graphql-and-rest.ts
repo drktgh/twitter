@@ -1,38 +1,36 @@
-import { createDemoClient, printSection } from "../_shared/demo-env.ts";
+import { createTwitterClient } from "../../src/index.ts";
 
 /**
- * Discovery — Call any discovered GraphQL operation or REST endpoint directly
+ * Discovery — Call any discovered Relay GraphQL operation or REST endpoint directly
  * with zero hardcoded query IDs.
  *
  * Run with:
- *   bun run examples/discovery/raw-graphql-and-rest.ts
+ *   X_AUTH_TOKEN=your_token bun run examples/discovery/raw-graphql-and-rest.ts
  */
-const { client, requests } = createDemoClient();
-
-const news = await client.graphql("ExploreNewsFeed", {
-  variables: { restId: "topic_demo_1", limit: 5 },
+await using client = createTwitterClient({ cacheDir: ".cache" });
+await client.login({
+  authToken: process.env.X_AUTH_TOKEN ?? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  ct0: process.env.X_CT0,
 });
-printSection("Dynamic client.graphql('ExploreNewsFeed')", news);
 
+// Call any operation discovered in the live catalog by name:
+const news = await client.graphql("ExploreNewsFeed", {
+  variables: { restId: "1894012345678901234", limit: 10 },
+});
+
+// Supply fallback aliases in case X renames an operation across deployments:
+const latest = await client.graphql(["HomeLatestTimelineQuery", "HomeLatestTimeline"], {
+  variables: { count: 10 },
+});
+
+// Call any REST endpoint directly with automatic Bearer / CSRF / tx-id signing:
 const typeahead = await client.rest("/1.1/search/typeahead.json", {
   method: "GET",
   query: {
-    q: "drktgh",
+    q: "tigerman",
     src: "search_box",
     result_type: "users,topics",
   },
 });
-printSection("Dynamic client.rest('/1.1/search/typeahead.json')", typeahead);
 
-// Automatic alias fallback when X renames a persisted query:
-const timeline = await client.graphql(["HomeLatestTimelineQuery", "HomeLatestTimeline"], {
-  variables: { count: 2 },
-});
-printSection("Alias-resolved GraphQL call", {
-  hasData: Boolean(timeline && typeof timeline === "object" && "data" in timeline),
-});
-
-printSection(
-  "Dispatched requests",
-  requests.map((r) => `${r.method} ${r.url.split("?")[0]}`),
-);
+process.stdout.write(`${JSON.stringify({ news, latest, typeahead }, null, 2)}\n`);
