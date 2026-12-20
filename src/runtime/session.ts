@@ -179,12 +179,18 @@ export class VirtualRuntime implements AsyncDisposable {
     };
     const profileOverrides: ProfileOverrides = {
       timezone: this.options.timezone,
+      timezoneOffsetMinutes: new Date().getTimezoneOffset(),
       language: this.options.locale,
       languages: [this.options.locale, "en-US", "en"],
+      webglVendor: "Google Inc. (Intel)",
+      webglRenderer:
+        "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
       ...this.options.profileOverrides,
     };
 
     const identity = this.identity;
+    const defaultSeed =
+      crypto.getRandomValues(new Uint32Array(1))[0] ?? (Date.now() >>> 0);
     const session = await createVirtual({
       browser: this.options.browser,
       profile: "stealth",
@@ -194,7 +200,7 @@ export class VirtualRuntime implements AsyncDisposable {
       ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
       ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
       network,
-      seed: this.options.seed ?? (Date.now() >>> 0),
+      seed: this.options.seed ?? defaultSeed,
       clockStartMs: Date.now(),
       limits,
       profileOverrides,

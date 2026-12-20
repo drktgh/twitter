@@ -16,6 +16,8 @@ export interface ArenaAccountConfig {
   readonly slot: ArenaSlot;
   readonly username: string;
   readonly password?: string;
+  readonly authToken?: string;
+  readonly ct0?: string;
   readonly transport?: TwitterTransport;
 }
 
@@ -101,6 +103,11 @@ export interface ArenaRunReport {
     readonly isPremium: boolean;
     readonly isProtected: boolean;
   }[];
+  readonly loginErrors: readonly {
+    readonly slot: ArenaSlot;
+    readonly username: string;
+    readonly error: string;
+  }[];
   readonly scenarios: readonly ArenaScenarioResult[];
   readonly totalExchanges: number;
   readonly summary: {
@@ -158,11 +165,15 @@ export function loadArenaEnvConfig(envPath = ".env"): ArenaEnvConfig {
   for (const slot of ARENA_SLOTS) {
     const username = get(`ARENA_${slot}_USERNAME`);
     const password = get(`ARENA_${slot}_PASSWORD`);
+    const authToken = get(`ARENA_${slot}_AUTH_TOKEN`);
+    const ct0 = get(`ARENA_${slot}_CT0`);
     if (username && username.trim()) {
       accounts.push({
         slot,
         username: username.trim().replace(/^@/, ""),
         ...(password ? { password } : {}),
+        ...(authToken ? { authToken } : {}),
+        ...(ct0 ? { ct0 } : {}),
       });
     }
   }
@@ -202,6 +213,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   }
 
   const closeClients: TwitterClient[] = [];
+  const loginErrors: Array<{ readonly slot: ArenaSlot; readonly username: string; readonly error: string }> = [];
 
   try {
     for (const acc of options.accounts) {
@@ -222,12 +234,32 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
         });
         const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
         if (!dryRun) {
-          if (existsSync(sessionFile)) {
-            await baseClient.login({ sessionPath: sessionFile });
-          } else if (acc.password) {
-            await baseClient.login({ username: acc.username, password: acc.password });
-            mkdirSync(dirname(sessionFile), { recursive: true });
-            await baseClient.saveSession(sessionFile);
+          try {
+            if (existsSync(sessionFile)) {
+              await baseClient.login({ sessionPath: sessionFile });
+            } else if (acc.authToken) {
+              await baseClient.login({
+                authToken: acc.authToken,
+                ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
+              });
+              mkdirSync(dirname(sessionFile), { recursive: true });
+              await baseClient.saveSession(sessionFile);
+            } else if (acc.password) {
+              await baseClient.login({ username: acc.username, password: acc.password });
+              mkdirSync(dirname(sessionFile), { recursive: true });
+              await baseClient.saveSession(sessionFile);
+              if (options.accounts.length > 1) {
+                await sleep(3_000);
+              }
+            }
+          } catch (err) {
+            loginErrors.push({
+              slot: acc.slot,
+              username: acc.username,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            await baseClient.close().catch(() => undefined);
+            continue;
           }
         }
       }
@@ -410,6 +442,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
         isPremium: h.isPremium,
         isProtected: h.isProtected,
       })),
+      loginErrors,
       scenarios: scenarioResults,
       totalExchanges: recorder.exchanges.length,
       summary: { passed, failed, skipped },

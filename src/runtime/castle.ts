@@ -217,7 +217,7 @@ export async function discoverCastleAndAuth(session: VirtualSession): Promise<Ca
     session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
     session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
     session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
-    session.network.grep(/[`'"](JP-\d+)[`'"]/),
+    session.network.grep(/x-jf-v[`'"\s:=]+[`'"](JP-\d+)[`'"]/i),
     session.eval<string | null>(
       "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
     ),
@@ -308,8 +308,42 @@ export async function loginWithCastleJetfuel(input: {
   const discovery = await discoverCastleAndAuth(session);
   const clientLang = normalizeClientLanguage(input.locale);
 
+  // Warm live `x.com` HTML response if document came from disk cache so `__cf_bm` and `guest_id` match.
+  const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+  if (!initialCookies.some((c) => c.name === "guest_id")) {
+    await session.evalAsync(
+      `async () => {
+        await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+      }`,
+      [],
+      { maxWaitMs: 15_000 },
+    );
+  }
+
   await using sdk: JsHandle = await session.importModule(discovery.sdkUrl);
-  await sdk.callAsync("configure", [{ pk: discovery.publicKey }]);
+  await sdk.call("configure", [{ pk: discovery.publicKey }]);
+
+  // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.
+  await session.input.moveMouse({ to: [420, 310], organic: true });
+  await session.clock.advance(420);
+  await session.input.moveMouse({ to: [540, 410], organic: true });
+  await session.clock.advance(280);
+  await session.eval(
+    `(() => {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.name = "username_or_email";
+      document.body?.appendChild(inp);
+      inp.focus?.();
+      inp.dispatchEvent(new Event("focus", { bubbles: false }));
+      inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await session.clock.advance(650);
+  await session.input.moveMouse({ to: [560, 470], organic: true });
+  await session.clock.advance(180);
 
   const mintCastleToken = async (): Promise<string> => {
     await session.clock.advance(420);
