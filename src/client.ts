@@ -128,6 +128,8 @@ export class TwitterClient implements AsyncDisposable {
   private flatFlags: Record<string, unknown> = {};
   private flagsSnapshot: FeatureFlagsSnapshot | null = null;
   private lastCatalogRefreshMs = 0;
+  private actAsUserId: string | null = null;
+  private multiUserId: string | null = null;
 
   readonly tweets: TweetsNamespace;
   readonly users: UsersNamespace;
@@ -142,6 +144,8 @@ export class TwitterClient implements AsyncDisposable {
 
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
+    this.actAsUserId = options.actAsUserId ?? null;
+    this.multiUserId = options.multiUserId ?? null;
     this.cacheDir = resolve(options.cacheDir ?? DEFAULT_CACHE_DIR);
     this.catalogPath = resolve(options.catalogPath ?? `${this.cacheDir}/x-apis.json`);
     this.featureFlagsPath = resolve(
@@ -252,6 +256,16 @@ export class TwitterClient implements AsyncDisposable {
 
   get featureFlagsSnapshot(): FeatureFlagsSnapshot | null {
     return this.flagsSnapshot;
+  }
+
+  /** Set or clear the delegate account (`x-act-as-user-id` / `x-contributor-version`). */
+  setActAsUserId(userId: string | null): void {
+    this.actAsUserId = userId;
+  }
+
+  /** Set or clear the active multi-account target (`x-web-auth-multi-user-id`). */
+  setMultiUserId(userId: string | null): void {
+    this.multiUserId = userId;
   }
 
   /**
@@ -417,6 +431,7 @@ export class TwitterClient implements AsyncDisposable {
       username: creds.username,
       password: creds.password,
       ...(creds.email ? { email: creds.email } : {}),
+      ...(creds.onChallenge ? { onChallenge: creds.onChallenge } : {}),
       timezone: this.runtime.timezone,
       locale: this.runtime.locale,
     });
@@ -493,10 +508,20 @@ export class TwitterClient implements AsyncDisposable {
       let body: string | null = null;
       const headers = mergeHeaders(op.metadata.headers, options.headers);
 
-      // In X's fetcher, `asLoggedInAccount: true` suppresses delegation headers rather than gating auth.
-      if (op.metadata.asLoggedInAccount) {
+      // Multi-account takes precedence and suppresses delegation headers.
+      if (this.multiUserId) {
+        headers["x-web-auth-multi-user-id"] = this.multiUserId;
         delete headers["x-act-as-user-id"];
         delete headers["x-contributor-version"];
+      } else if (op.metadata.asLoggedInAccount) {
+        // In X's fetcher, `asLoggedInAccount: true` suppresses delegation headers rather than gating auth.
+        delete headers["x-act-as-user-id"];
+        delete headers["x-contributor-version"];
+      } else if (this.actAsUserId && !headers["x-act-as-user-id"]) {
+        headers["x-act-as-user-id"] = this.actAsUserId;
+        if (!headers["x-contributor-version"]) {
+          headers["x-contributor-version"] = "1";
+        }
       }
 
       if (method === "GET") {
@@ -607,6 +632,16 @@ export class TwitterClient implements AsyncDisposable {
       : `${host}${path.startsWith("/") ? "" : "/"}${path}`;
     const url = buildUrlWithQuery(baseUrl, options.query);
     const headers = mergeHeaders({}, options.headers);
+    if (this.multiUserId && !path.includes("/account/multi/")) {
+      headers["x-web-auth-multi-user-id"] = this.multiUserId;
+      delete headers["x-act-as-user-id"];
+      delete headers["x-contributor-version"];
+    } else if (this.actAsUserId && !path.includes("/account/multi/") && !headers["x-act-as-user-id"]) {
+      headers["x-act-as-user-id"] = this.actAsUserId;
+      if (!headers["x-contributor-version"]) {
+        headers["x-contributor-version"] = "1";
+      }
+    }
 
     let body: string | Uint8Array | null = null;
     let formFields: Record<string, string> | undefined;

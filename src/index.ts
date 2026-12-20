@@ -11,6 +11,8 @@ export {
   type RateLimitInfo,
 } from "./errors.ts";
 
+export { collectPages, paginate, type PaginateOptions } from "./pagination.ts";
+
 export {
   CatalogIndex,
   discoverCatalog,
@@ -46,6 +48,9 @@ export {
 } from "./discovery/index.ts";
 
 export {
+  findInstructions,
+  parseAbbreviatedCount,
+  parseCard,
   parseList,
   parseNotifications,
   parseTimeline,
@@ -53,22 +58,35 @@ export {
   parseTweet,
   parseUser,
   parseUserTimeline,
+  type ParseTimelineOptions,
+  type ParseTweetOptions,
 } from "./models/parsers.ts";
 
 export type {
   AccountSettings,
+  AiDetectionSource,
+  BrandPartnerDisclosure,
   MediaUploadResult,
+  MultiAccountEntry,
   NotificationItem,
   TimelinePage,
   TrendItem,
   Tweet,
+  TweetArticleSummary,
+  TweetCard,
+  TweetCardChoice,
+  TweetCommunityNote,
   TweetDetailResult,
+  TweetDisclosure,
+  TweetEditControl,
   TweetMedia,
   TweetMediaVariant,
   TweetMentionEntity,
   TweetStats,
+  TweetTombstone,
   TweetUrlEntity,
   TweetViewerState,
+  TweetVisibilityInterstitial,
   TwitterList,
   User,
   UserRelationship,
@@ -93,6 +111,7 @@ export type { HomeTimelineOptions, TimelinesNamespace } from "./namespaces/timel
 export type { TrendsNamespace } from "./namespaces/trends.ts";
 export type {
   TweetCreateOptions,
+  TweetDisclosureUpdateOptions,
   TweetThreadItem,
   TweetsNamespace,
 } from "./namespaces/tweets.ts";
@@ -103,6 +122,7 @@ export {
   VirtualTwitterTransport,
   bytesToBase64,
   createTxIdGenerator,
+  decodeJetfuelResponse,
   discoverCastleAndAuth,
   discoverTxIdModuleUrl,
   loginWithCastleJetfuel,
@@ -111,11 +131,16 @@ export {
   resolveDefaultBridgeBinary,
   type CastleDiscovery,
   type CastleLoginResult,
+  type JetfuelDecodedStep,
   type TxIdGenerator,
   type VirtualRuntimeOptions,
 } from "./runtime/index.ts";
 
 export type {
+  AuthChallenge,
+  AuthChallengeHandler,
+  AuthChallengeKind,
+  AuthChallengeResponse,
   GraphQLCallOptions,
   LoginCredentials,
   LoginResult,

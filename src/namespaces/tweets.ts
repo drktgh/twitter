@@ -1,7 +1,20 @@
 import { parseTimeline, parseTweet, parseUserTimeline } from "../models/parsers.ts";
-import type { TimelinePage, Tweet, TweetDetailResult, User } from "../models/types.ts";
+import type {
+  AiDetectionSource,
+  TimelinePage,
+  Tweet,
+  TweetDetailResult,
+  User,
+} from "../models/types.ts";
 import type { PageOptions } from "../types.ts";
 import { getPath, type ClientCore } from "./index.ts";
+
+export interface TweetDisclosureUpdateOptions {
+  readonly paidPartnership?: boolean;
+  readonly aiGenerated?: boolean;
+  readonly aiDetectionSource?: AiDetectionSource;
+  readonly variables?: Readonly<Record<string, unknown>>;
+}
 
 export interface TweetCreateOptions {
   readonly replyTo?: string;
@@ -11,6 +24,9 @@ export interface TweetCreateOptions {
   readonly conversationControl?: "ByInvitation" | "Community" | (string & {});
   readonly editTweetId?: string;
   readonly batch?: "BatchFirst" | "BatchSubsequent";
+  readonly paidPartnership?: boolean;
+  readonly aiGenerated?: boolean;
+  readonly aiDetectionSource?: AiDetectionSource;
   readonly variables?: Readonly<Record<string, unknown>>;
   readonly providers?: Readonly<Record<string, unknown>>;
 }
@@ -18,8 +34,18 @@ export interface TweetCreateOptions {
 export type TweetThreadItem = string | (TweetCreateOptions & { readonly text: string });
 
 export interface TweetsNamespace {
-  get(tweetId: string, options?: { readonly providers?: Readonly<Record<string, unknown>> }): Promise<Tweet | null>;
-  detail(tweetId: string, options?: { readonly withImmersiveTweet?: boolean; readonly providers?: Readonly<Record<string, unknown>> }): Promise<TweetDetailResult>;
+  get(
+    tweetId: string,
+    options?: { readonly providers?: Readonly<Record<string, unknown>> },
+  ): Promise<Tweet | null>;
+  detail(
+    tweetId: string,
+    options?: {
+      readonly withImmersiveTweet?: boolean;
+      readonly includeAds?: boolean;
+      readonly providers?: Readonly<Record<string, unknown>>;
+    },
+  ): Promise<TweetDetailResult>;
   create(text: string, options?: TweetCreateOptions): Promise<Tweet | null>;
   createNote(text: string, options?: TweetCreateOptions): Promise<Tweet | null>;
   createThread(items: readonly TweetThreadItem[]): Promise<readonly (Tweet | null)[]>;
@@ -28,8 +54,39 @@ export interface TweetsNamespace {
   unlike(tweetId: string): Promise<unknown>;
   retweet(tweetId: string): Promise<unknown>;
   unretweet(tweetId: string): Promise<unknown>;
-  favoriters(tweetId: string, options?: PageOptions & { readonly enableRanking?: boolean }): Promise<TimelinePage<User>>;
-  retweeters(tweetId: string, options?: PageOptions & { readonly enableRanking?: boolean }): Promise<TimelinePage<User>>;
+  updateDisclosure(tweetId: string, options: TweetDisclosureUpdateOptions): Promise<unknown>;
+  removeDisclosure(tweetId: string, options?: TweetDisclosureUpdateOptions): Promise<unknown>;
+  approveBrandPartner(tweetId: string): Promise<unknown>;
+  approveBrandPartnerCreator(tweetId: string, userId: string): Promise<unknown>;
+  denyBrandPartner(tweetId: string): Promise<unknown>;
+  favoriters(
+    tweetId: string,
+    options?: PageOptions & { readonly enableRanking?: boolean },
+  ): Promise<TimelinePage<User>>;
+  retweeters(
+    tweetId: string,
+    options?: PageOptions & { readonly enableRanking?: boolean },
+  ): Promise<TimelinePage<User>>;
+}
+
+function buildDisclosureFields(options: {
+  readonly paidPartnership?: boolean;
+  readonly aiGenerated?: boolean;
+  readonly aiDetectionSource?: AiDetectionSource;
+}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (options.paidPartnership !== undefined) {
+    out.advertising_disclosure = { is_paid_promotion: options.paidPartnership };
+  }
+  if (options.aiGenerated !== undefined) {
+    out.ai_generated_disclosure = {
+      has_ai_generated_media: options.aiGenerated,
+      ...(options.aiGenerated
+        ? { ai_generated_detection_source: options.aiDetectionSource ?? "UserDeclared" }
+        : {}),
+    };
+  }
+  return out;
 }
 
 function buildCreateVariables(text: string, options: TweetCreateOptions): Record<string, unknown> {
@@ -37,6 +94,12 @@ function buildCreateVariables(text: string, options: TweetCreateOptions): Record
     media_id: id,
     tagged_users: [],
   }));
+  const disclosureOpts = buildDisclosureFields({
+    ...(options.paidPartnership ? { paidPartnership: true } : {}),
+    ...(options.aiGenerated
+      ? { aiGenerated: true, aiDetectionSource: options.aiDetectionSource }
+      : {}),
+  });
   return {
     tweet_text: text,
     media: {
@@ -44,6 +107,9 @@ function buildCreateVariables(text: string, options: TweetCreateOptions): Record
       possibly_sensitive: options.sensitive ?? false,
     },
     semantic_annotation_ids: [],
+    ...(Object.keys(disclosureOpts).length > 0
+      ? { content_disclosure_options: disclosureOpts }
+      : {}),
     ...(options.replyTo
       ? { reply: { in_reply_to_tweet_id: options.replyTo, exclude_reply_user_ids: [] } }
       : {}),
@@ -68,7 +134,9 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
         variables: { tweetId, restId: tweetId },
         providers: options?.providers,
       });
-      const node = getPath(raw, "data", "tweet_result_by_rest_id", "result") ?? getPath(raw, "data", "tweetResult", "result");
+      const node =
+        getPath(raw, "data", "tweet_result_by_rest_id", "result") ??
+        getPath(raw, "data", "tweetResult", "result");
       return node ? parseTweet(node) : null;
     },
 
@@ -81,14 +149,17 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
         },
         providers: options?.providers,
       });
-      const page = parseTimeline(raw);
-      const focal = page.items.find((t) => t.id === tweetId) ?? parseTweet(getPath(raw, "data", "tweet_result_by_rest_id", "result"));
+      const page = parseTimeline(raw, { includeAds: options?.includeAds });
+      const focal =
+        page.items.find((t) => t.id === tweetId) ??
+        parseTweet(getPath(raw, "data", "tweet_result_by_rest_id", "result"));
       const replies = focal ? page.items.filter((t) => t.id !== focal.id) : page.items;
       return {
         tweet: focal,
         replies,
         cursorTop: page.cursorTop,
         cursorBottom: page.cursorBottom,
+        ...(page.showMoreCursors ? { showMoreCursors: page.showMoreCursors } : {}),
         raw,
       };
     },
@@ -174,6 +245,58 @@ export function createTweetsNamespace(core: ClientCore): TweetsNamespace {
         method: "POST",
         requireAuth: true,
         variables: { tweetId, engagementRequest: null },
+      });
+    },
+
+    updateDisclosure(tweetId, options) {
+      return core.graphql("contentDisclosureModalUpdateMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: {
+          tweet_id: tweetId,
+          ...buildDisclosureFields(options),
+          ...options.variables,
+        },
+      });
+    },
+
+    removeDisclosure(tweetId, options = {}) {
+      return core.graphql("contentDisclosureModalRemoveMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: {
+          tweet_id: tweetId,
+          ...buildDisclosureFields({
+            paidPartnership: options.paidPartnership ?? false,
+            aiGenerated: options.aiGenerated ?? false,
+            aiDetectionSource: options.aiDetectionSource,
+          }),
+          ...options.variables,
+        },
+      });
+    },
+
+    approveBrandPartner(tweetId) {
+      return core.graphql("brandPartnerReviewApproveMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweet_id: tweetId },
+      });
+    },
+
+    approveBrandPartnerCreator(tweetId, userId) {
+      return core.graphql("brandPartnerReviewApproveCreatorMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweet_id: tweetId, user_id: userId },
+      });
+    },
+
+    denyBrandPartner(tweetId) {
+      return core.graphql("brandPartnerReviewDenyMutation", {
+        method: "POST",
+        requireAuth: true,
+        variables: { tweet_id: tweetId },
       });
     },
 

@@ -424,4 +424,101 @@ describe("TwitterClient (mock transport)", () => {
       timeoutClient.media.upload(new Uint8Array([1, 2]), { mimeType: "video/mp4", maxPollAttempts: 1 }),
     ).rejects.toThrow("timed out");
   });
+
+  test("supports content disclosures, brand partner reviews, user ID cache, elevation, multi-account, and delegation headers", async () => {
+    const calls: TransportRequest[] = [];
+    const transport: TwitterTransport = {
+      isAuthenticated: true,
+      async request(req): Promise<TransportResponse> {
+        calls.push(req);
+        if (req.url.includes("UserByScreenName")) {
+          return okResp(req.url, {
+            data: { user_result_by_screen_name: { result: { rest_id: "777", core: { screen_name: "tigerman", name: "Tiger Man" } } } },
+          });
+        }
+        if (req.url.includes("account/multi/list.json")) {
+          return okResp(req.url, {
+            users: [{ user_id: "101", screen_name: "acct_one", name: "One", avatar_image_url: null, is_protected: false }],
+          });
+        }
+        return okResp(req.url, { data: { create_tweet: { tweet_results: { result: { rest_id: "d1", legacy: { full_text: "ok" } } } } } });
+      },
+    };
+
+    const client = createTwitterClient({
+      catalog: makeCatalog([
+        op("contentDisclosureModalUpdateMutation", "mutation"),
+        op("contentDisclosureModalRemoveMutation", "mutation"),
+        op("brandPartnerReviewApproveMutation", "mutation"),
+        op("brandPartnerReviewApproveCreatorMutation", "mutation"),
+        op("brandPartnerReviewDenyMutation", "mutation"),
+        op("likesQuery", "query"),
+        op("LoggedInOnlyOp", "query", [], {
+          metadata: {
+            forcePost: false,
+            keepalive: false,
+            asLoggedInAccount: true,
+            getSendVariables: false,
+            headers: {},
+          },
+        }),
+      ]),
+      actAsUserId: "delegate_42",
+      transport,
+    });
+
+    await client.tweets.create("Promo", { paidPartnership: true, aiGenerated: true, aiDetectionSource: "GrokSignature" });
+    const createCall = calls.find((c) => c.url.includes("CreateTweet"));
+    const createBody = typeof createCall?.body === "string" ? JSON.parse(createCall.body) : {};
+    expect(createBody.variables.content_disclosure_options).toEqual({
+      advertising_disclosure: { is_paid_promotion: true },
+      ai_generated_disclosure: {
+        has_ai_generated_media: true,
+        ai_generated_detection_source: "GrokSignature",
+      },
+    });
+    expect(createCall?.headers?.["x-act-as-user-id"]).toBe("delegate_42");
+    expect(createCall?.headers?.["x-contributor-version"]).toBe("1");
+
+    await client.tweets.updateDisclosure("d1", { paidPartnership: true });
+    await client.tweets.removeDisclosure("d1");
+    await client.tweets.approveBrandPartner("d1");
+    await client.tweets.approveBrandPartnerCreator("d1", "999");
+    await client.tweets.denyBrandPartner("d1");
+    expect(calls.some((c) => c.url.includes("contentDisclosureModalUpdateMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("contentDisclosureModalRemoveMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("brandPartnerReviewApproveMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("brandPartnerReviewApproveCreatorMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("brandPartnerReviewDenyMutation"))).toBe(true);
+
+    // asLoggedInAccount strips delegation headers even when actAsUserId is set.
+    await client.graphql("LoggedInOnlyOp");
+    const loggedInCall = calls.find((c) => c.url.includes("LoggedInOnlyOp"));
+    expect(loggedInCall?.headers?.["x-act-as-user-id"]).toBeUndefined();
+
+    // multiUserId suppresses delegation headers.
+    client.setMultiUserId("multi_88");
+    await client.graphql("TweetDetail");
+    const multiCall = calls.find((c) => c.url.includes("TweetDetail"));
+    expect(multiCall?.headers?.["x-web-auth-multi-user-id"]).toBe("multi_88");
+    expect(multiCall?.headers?.["x-act-as-user-id"]).toBeUndefined();
+
+    // Bidirectional userId <-> screenName cache.
+    expect(await client.users.resolveUserId("@tigerman")).toBe("777");
+    expect(await client.users.resolveUsername("777")).toBe("tigerman");
+    const userByNameCount = calls.filter((c) => c.url.includes("UserByScreenName")).length;
+    await client.users.likes("@tigerman");
+    expect(calls.filter((c) => c.url.includes("UserByScreenName")).length).toBe(userByNameCount);
+    expect(calls.find((c) => c.url.includes("likesQuery"))?.url).toContain("777");
+
+    // Elevation & multi-account endpoints.
+    await client.account.elevate("ilovetigers");
+    const accts = await client.account.listMultiAccounts();
+    expect(accts[0]?.username).toBe("acct_one");
+    await client.account.switchMultiAccount("101");
+    await client.account.logoutAllMultiAccounts();
+    expect(calls.some((c) => c.url.includes("verify_password.json"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("multi/switch.json"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("multi/logout_all.json"))).toBe(true);
+  });
 });

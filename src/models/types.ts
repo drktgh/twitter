@@ -1,5 +1,89 @@
 /** Strict domain models returned by `@drktgh/twitter` namespaces. */
 
+export type AiDetectionSource = "UserDeclared" | "GrokSignature" | "C2paClient" | "AgentApplied";
+
+export interface BrandPartnerDisclosure {
+  readonly status: string | null;
+  readonly allowBrandBoost: boolean;
+  readonly user: User | null;
+}
+
+export interface TweetDisclosure {
+  readonly isPaidPromotion: boolean;
+  readonly brandPartner: BrandPartnerDisclosure | null;
+  readonly isAiGenerated: boolean;
+  readonly aiDetectionSource: AiDetectionSource | null;
+  readonly canEditAiDisclosure: boolean;
+  readonly isMadeByGrok: boolean;
+  readonly grokPostIds: readonly string[];
+}
+
+export interface TweetCardChoice {
+  readonly index: number;
+  readonly label: string;
+  readonly count: number;
+}
+
+export interface TweetCard {
+  readonly name: string;
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly url: string | null;
+  readonly domain: string | null;
+  readonly imageUrl: string | null;
+  readonly poll?: {
+    readonly choices: readonly TweetCardChoice[];
+    readonly endDatetimeUtc: string | null;
+    readonly countsAreFinal: boolean;
+    readonly totalVotes: number;
+  };
+  readonly raw: unknown;
+}
+
+export interface TweetCommunityNote {
+  readonly title: string | null;
+  readonly subtitle: string | null;
+  readonly shortTitle: string | null;
+  readonly noteId: string | null;
+  readonly raw: unknown;
+}
+
+export interface TweetEditControl {
+  readonly editTweetIds: readonly string[];
+  readonly editsRemaining: number;
+  readonly editableUntilMsecs: string | null;
+  readonly isEditEligible: boolean;
+}
+
+export interface TweetArticleSummary {
+  readonly id: string | null;
+  readonly title: string | null;
+  readonly previewText: string | null;
+  readonly coverMediaUrl: string | null;
+  readonly raw: unknown;
+}
+
+export interface TweetTombstone {
+  readonly text: string | null;
+  readonly reason: string | null;
+  readonly raw: unknown;
+}
+
+export interface TweetVisibilityInterstitial {
+  readonly text: string | null;
+  readonly reason: string | null;
+  readonly raw: unknown;
+}
+
+export interface MultiAccountEntry {
+  readonly userId: string;
+  readonly username: string;
+  readonly name: string;
+  readonly avatarUrl: string | null;
+  readonly isProtected: boolean;
+  readonly raw: unknown;
+}
+
 export interface UserStats {
   readonly followers: number;
   readonly following: number;
@@ -51,6 +135,7 @@ export interface TweetMedia {
   readonly altText: string | null;
   readonly width: number | null;
   readonly height: number | null;
+  readonly grokPostId: string | null;
   readonly variants: readonly TweetMediaVariant[];
 }
 
@@ -99,6 +184,16 @@ export interface Tweet {
   readonly stats: TweetStats;
   readonly viewer: TweetViewerState;
   readonly isNoteTweet: boolean;
+  readonly disclosure: TweetDisclosure | null;
+  readonly card: TweetCard | null;
+  readonly communityNote: TweetCommunityNote | null;
+  readonly editControl: TweetEditControl | null;
+  readonly article: TweetArticleSummary | null;
+  readonly isPromoted?: boolean;
+  readonly isPinned?: boolean;
+  readonly isPreview?: boolean;
+  readonly visibility?: TweetVisibilityInterstitial | null;
+  readonly tombstone?: TweetTombstone | null;
   readonly raw: unknown;
 }
 
@@ -106,6 +201,8 @@ export interface TimelinePage<T = Tweet> {
   readonly items: readonly T[];
   readonly cursorTop: string | null;
   readonly cursorBottom: string | null;
+  readonly showMoreCursors?: readonly string[];
+  readonly pinnedItem?: T | null;
   readonly raw: unknown;
 }
 
@@ -114,6 +211,7 @@ export interface TweetDetailResult {
   readonly replies: readonly Tweet[];
   readonly cursorTop: string | null;
   readonly cursorBottom: string | null;
+  readonly showMoreCursors?: readonly string[];
   readonly raw: unknown;
 }
 
@@ -136,6 +234,7 @@ export interface NotificationItem {
   readonly icon: string | null;
   readonly tweetIds: readonly string[];
   readonly userIds: readonly string[];
+  readonly users?: readonly User[];
   readonly raw: unknown;
 }
 

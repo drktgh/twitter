@@ -60,12 +60,45 @@ export interface TwitterTransport {
   close?(): Promise<void>;
 }
 
+/** Interactive authentication challenge emitted during Castle + Jetfuel login. */
+export type AuthChallengeKind =
+  | "totp"
+  | "email_otp"
+  | "sms_otp"
+  | "arkose"
+  | "passkey"
+  | "identifier"
+  | "unknown";
+
+export interface AuthChallenge {
+  readonly kind: AuthChallengeKind;
+  readonly prompt: string | null;
+  readonly actionUrl: string | null;
+  readonly fields: readonly string[];
+  readonly tokens: readonly string[];
+}
+
+export type AuthChallengeResponse =
+  | string
+  | Readonly<Record<string, string>>
+  | null
+  | undefined;
+
+export type AuthChallengeHandler = (
+  challenge: AuthChallenge,
+) => AuthChallengeResponse | Promise<AuthChallengeResponse>;
+
 /** Authentication input accepted by `client.login()`. */
 export type LoginCredentials =
   | { readonly authToken: string; readonly ct0?: string }
   | { readonly sessionPath: string }
   | { readonly storageState: StorageState }
-  | { readonly username: string; readonly password: string; readonly email?: string }
+  | {
+      readonly username: string;
+      readonly password: string;
+      readonly email?: string;
+      readonly onChallenge?: AuthChallengeHandler;
+    }
   | { readonly guest: true };
 
 /** Result returned by `client.login()`. */
@@ -137,6 +170,10 @@ export interface TwitterClientOptions {
   readonly networkRules?: readonly NetworkRule[];
   /** Override base GraphQL endpoint (e.g. `"https://x.com/i/api/graphql"`). */
   readonly graphqlEndpoint?: string;
+  /** Optional delegate user ID attached as `x-act-as-user-id` (with `x-contributor-version: 1`). */
+  readonly actAsUserId?: string;
+  /** Optional multi-account target ID attached as `x-web-auth-multi-user-id` (suppresses delegation). */
+  readonly multiUserId?: string;
   /** Browser locale (e.g. `"en-US"` or `"en-GB"`). */
   readonly locale?: string;
   /** IANA timezone (e.g. `"UTC"` or `"Asia/Jakarta"`). */
@@ -171,6 +208,7 @@ export interface TwitterClientOptions {
 export interface PageOptions {
   readonly count?: number;
   readonly cursor?: string;
+  readonly includeAds?: boolean;
   readonly variables?: Readonly<Record<string, unknown>>;
   readonly providers?: Readonly<Record<string, unknown>>;
 }

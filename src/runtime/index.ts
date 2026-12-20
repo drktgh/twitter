@@ -1,8 +1,10 @@
 export {
+  decodeJetfuelResponse,
   discoverCastleAndAuth,
   loginWithCastleJetfuel,
   type CastleDiscovery,
   type CastleLoginResult,
+  type JetfuelDecodedStep,
 } from "./castle.ts";
 export {
   VirtualRuntime,

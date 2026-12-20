@@ -42,7 +42,7 @@ export function createSearchNamespace(core: ClientCore): SearchNamespace {
   return {
     async tweets(query, options = {}) {
       const raw = await runSearch(query, options.product ?? "Top", options);
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
 
     async users(query, options = {}) {

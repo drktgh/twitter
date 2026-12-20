@@ -5,14 +5,30 @@ import { getPath, type ClientCore } from "./index.ts";
 
 export interface UsersNamespace {
   viewer(): Promise<User | null>;
-  getByUsername(username: string, options?: { readonly withIdentity?: boolean; readonly providers?: Readonly<Record<string, unknown>> }): Promise<User | null>;
-  getById(userId: string, options?: { readonly providers?: Readonly<Record<string, unknown>> }): Promise<User | null>;
-  tweets(username: string, options?: PageOptions & { readonly sortByMostLiked?: boolean }): Promise<TimelinePage<Tweet>>;
+  getByUsername(
+    username: string,
+    options?: { readonly withIdentity?: boolean; readonly providers?: Readonly<Record<string, unknown>> },
+  ): Promise<User | null>;
+  getById(
+    userId: string,
+    options?: { readonly providers?: Readonly<Record<string, unknown>> },
+  ): Promise<User | null>;
+  /** Resolve a `@username` or numeric user ID to a numeric user ID (cached bidirectionally). */
+  resolveUserId(usernameOrId: string): Promise<string | null>;
+  /** Resolve a numeric user ID or `@username` to a lowercase screen name (cached bidirectionally). */
+  resolveUsername(userIdOrUsername: string): Promise<string | null>;
+  tweets(
+    username: string,
+    options?: PageOptions & { readonly sortByMostLiked?: boolean },
+  ): Promise<TimelinePage<Tweet>>;
   replies(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
-  highlights(username: string, options?: PageOptions & { readonly sortByMostLiked?: boolean }): Promise<TimelinePage<Tweet>>;
+  highlights(
+    username: string,
+    options?: PageOptions & { readonly sortByMostLiked?: boolean },
+  ): Promise<TimelinePage<Tweet>>;
   photos(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   videos(username: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
-  likes(userId: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
+  likes(userIdOrUsername: string, options?: PageOptions): Promise<TimelinePage<Tweet>>;
   followers(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
   following(username: string, options?: PageOptions): Promise<TimelinePage<User>>;
   follow(userId: string): Promise<User | null>;
@@ -27,7 +43,28 @@ function cleanHandle(username: string): string {
   return username.replace(/^@/, "");
 }
 
+function isNumericId(value: string): boolean {
+  return /^\d+$/.test(value);
+}
+
 export function createUsersNamespace(core: ClientCore): UsersNamespace {
+  const idToHandle = new Map<string, string>();
+  const handleToId = new Map<string, string>();
+
+  const cacheUser = (user: User | null): User | null => {
+    if (user && user.id && user.username) {
+      const lower = user.username.toLowerCase();
+      idToHandle.set(user.id, lower);
+      handleToId.set(lower, user.id);
+    }
+    return user;
+  };
+
+  const cacheUserPage = (page: TimelinePage<User>): TimelinePage<User> => {
+    for (const user of page.items) cacheUser(user);
+    return page;
+  };
+
   const userTweets = async (
     op: string | readonly string[],
     username: string,
@@ -45,7 +82,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       },
       providers: options.providers,
     });
-    return parseTimeline(raw);
+    return parseTimeline(raw, { includeAds: options.includeAds });
   };
 
   const relationshipPost = async (path: string, userId: string): Promise<User | null> => {
@@ -55,16 +92,16 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       requireAuth: true,
       body: { user_id: userId },
     });
-    return parseUser(raw);
+    return cacheUser(parseUser(raw));
   };
 
-  return {
+  const ns: UsersNamespace = {
     async viewer() {
       const raw = await core.graphql(["viewerQuery", "Viewer"], { requireAuth: true });
       const node =
         getPath(raw, "data", "viewer", "user_results", "result") ??
         getPath(raw, "data", "viewer_v2", "user_results", "result");
-      return node ? parseUser(node) : null;
+      return cacheUser(node ? parseUser(node) : null);
     },
 
     async getByUsername(username, options) {
@@ -78,7 +115,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       const node =
         getPath(raw, "data", "user_result_by_screen_name", "result") ??
         getPath(raw, "data", "user", "result");
-      return node ? parseUser(node) : null;
+      return cacheUser(node ? parseUser(node) : null);
     },
 
     async getById(userId, options) {
@@ -90,7 +127,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         const node =
           getPath(raw, "data", "user_result_by_rest_id", "result") ??
           getPath(raw, "data", "user", "result");
-        return node ? parseUser(node) : null;
+        return cacheUser(node ? parseUser(node) : null);
       }
 
       if (core.catalog.getOperation("UsersByRestIds")) {
@@ -103,7 +140,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         if (Array.isArray(usersList) && usersList.length > 0) {
           const first = usersList[0];
           const node = getPath(first, "result") ?? first;
-          return node ? parseUser(node) : null;
+          return cacheUser(node ? parseUser(node) : null);
         }
         return null;
       }
@@ -117,7 +154,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         getPath(raw, "data", "user", "result");
       if (!node) return null;
       const parsed = parseUser(node);
-      if (!parsed || (!parsed.id || !parsed.name)) {
+      if (!parsed || !parsed.id || !parsed.name) {
         const rawScreenName =
           parsed?.username ||
           getPath(node, "core", "screen_name") ||
@@ -130,10 +167,30 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
           const fullNode =
             getPath(fullRaw, "data", "user_result_by_screen_name", "result") ??
             getPath(fullRaw, "data", "user", "result");
-          if (fullNode) return parseUser(fullNode);
+          if (fullNode) return cacheUser(parseUser(fullNode));
         }
       }
-      return parsed;
+      return cacheUser(parsed);
+    },
+
+    async resolveUserId(usernameOrId) {
+      const cleaned = cleanHandle(usernameOrId.trim());
+      if (!cleaned) return null;
+      if (isNumericId(cleaned)) return cleaned;
+      const cached = handleToId.get(cleaned.toLowerCase());
+      if (cached) return cached;
+      const user = await ns.getByUsername(cleaned);
+      return user?.id ?? null;
+    },
+
+    async resolveUsername(userIdOrUsername) {
+      const cleaned = cleanHandle(userIdOrUsername.trim());
+      if (!cleaned) return null;
+      if (!isNumericId(cleaned)) return cleaned.toLowerCase();
+      const cached = idToHandle.get(cleaned);
+      if (cached) return cached;
+      const user = await ns.getById(cleaned);
+      return user?.username.toLowerCase() ?? null;
     },
 
     tweets(username, options = {}) {
@@ -162,7 +219,9 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
       return userTweets(["UserVideoTimeline", "UserMedia"], username, options);
     },
 
-    async likes(userId, options = {}) {
+    async likes(userIdOrUsername, options = {}) {
+      const resolvedId = await ns.resolveUserId(userIdOrUsername);
+      const userId = resolvedId ?? cleanHandle(userIdOrUsername);
       const raw = await core.graphql(["likesQuery", "Likes"], {
         requireAuth: true,
         variables: {
@@ -173,7 +232,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         },
         providers: options.providers,
       });
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
 
     async followers(username, options = {}) {
@@ -187,7 +246,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         },
         providers: options.providers,
       });
-      return parseUserTimeline(raw);
+      return cacheUserPage(parseUserTimeline(raw));
     },
 
     async following(username, options = {}) {
@@ -201,7 +260,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         },
         providers: options.providers,
       });
-      return parseUserTimeline(raw);
+      return cacheUserPage(parseUserTimeline(raw));
     },
 
     follow: (userId) => relationshipPost("/1.1/friendships/create.json", userId),
@@ -211,4 +270,6 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
     mute: (userId) => relationshipPost("/1.1/mutes/users/create.json", userId),
     unmute: (userId) => relationshipPost("/1.1/mutes/users/destroy.json", userId),
   };
+
+  return ns;
 }

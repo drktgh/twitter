@@ -24,7 +24,7 @@ export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
         },
         providers: options.providers,
       });
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
 
     async search(query, options = {}) {
@@ -38,7 +38,7 @@ export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
         },
         providers: options.providers,
       });
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
 
     add(tweetId) {

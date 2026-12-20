@@ -1,12 +1,47 @@
 import type { CookieRecord, JsHandle, StorageState, VirtualSession } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
+import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
+import { normalizeClientLanguage } from "./session.ts";
+import { bytesToBase64 } from "./transport.ts";
 import type { TxIdGenerator } from "./tx-id.ts";
+
+const DEFAULT_JF_VERSION = "JP-5";
+const MAX_CHALLENGE_STEPS = 8;
+
+const KNOWN_FORM_FIELDS = [
+  "password",
+  "username",
+  "username_or_email",
+  "email",
+  "text",
+  "acid",
+  "challenge_response",
+  "verification_code",
+  "code",
+  "totp",
+  "otp",
+  "phone_number",
+  "passkey_session_token",
+  "arkose_token",
+  "session_token",
+] as const;
 
 export interface CastleDiscovery {
   readonly sdkUrl: string;
   readonly publicKey: string;
   readonly bearerToken: string;
   readonly guestActivatePath: string;
+  readonly jfVersion: string;
+}
+
+export interface JetfuelDecodedStep {
+  readonly actions: readonly string[];
+  readonly uuids: readonly string[];
+  readonly formFields: readonly string[];
+  readonly tokens: readonly string[];
+  readonly challengeKind: "password" | AuthChallengeKind | "error" | "done";
+  readonly promptText: string | null;
+  readonly error: string | null;
 }
 
 export interface CastleLoginResult {
@@ -15,99 +50,52 @@ export interface CastleLoginResult {
   readonly ct0: string | null;
   readonly guestToken: string;
   readonly storageState: StorageState;
+  readonly challenge?: AuthChallenge | null;
   readonly error: string | null;
 }
 
-interface JetfuelStepResult {
+interface RawJetfuelFetchResult {
   readonly status: number;
-  readonly actions: readonly string[];
-  readonly uuids: readonly string[];
-  readonly tokens: readonly string[];
+  readonly bodyBase64: string;
 }
 
-/**
- * Dynamically discover X's Castle SDK script (`createRequestToken`), public key (`pk_*`),
- * Bearer token, and guest activation path from loaded bundles / initial page state.
- */
-export async function discoverCastleAndAuth(session: VirtualSession): Promise<CastleDiscovery> {
-  const [sdkScript, pkHits, bearerHits, guestHits, overridePk] = await Promise.all([
-    session.network.findScript(/createRequestToken\s*[:=]/),
-    session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
-    session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
-    session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
-    session.eval<string | null>(
-      "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
-    ),
-  ]);
-
-  const bearerToken = bearerHits[0]?.captures[0] ?? null;
-  const publicKey = overridePk ?? pkHits[0]?.captures[0] ?? null;
-  const guestActivatePath = guestHits[0]?.captures[0] ?? "/1.1/guest/activate.json";
-
-  if (!sdkScript || !publicKey || !bearerToken) {
-    throw new TwitterAuthError(
-      `Dynamic auth discovery incomplete (sdk=${Boolean(sdkScript)}, pk=${Boolean(publicKey)}, bearer=${Boolean(bearerToken)})`,
-    );
+function base64ToBytes(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
   }
-
-  return {
-    sdkUrl: sdkScript.url,
-    publicKey,
-    bearerToken,
-    guestActivatePath,
-  };
+  return out;
 }
 
-async function fetchJetfuel(
-  session: VirtualSession,
-  url: string,
-  method: "GET" | "POST",
-  headers: Readonly<Record<string, string>>,
-  formBody?: Readonly<Record<string, string>>,
-): Promise<JetfuelStepResult> {
-  const encodedBody = formBody ? new URLSearchParams(formBody).toString() : null;
-  return session.evalAsync<JetfuelStepResult>(
-    `async (targetUrl, reqMethod, reqHeaders, reqBody) => {
-      const resp = await fetch(targetUrl, {
-        method: reqMethod,
-        credentials: "include",
-        headers: reqHeaders,
-        ...(reqBody !== null ? { body: reqBody } : {}),
-      });
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      const strings = [];
-      let cur = [];
-      for (let i = 0; i < buf.length; i++) {
-        const b = buf[i];
-        const isUtf8Curly =
-          b === 0xe2 && buf[i + 1] === 0x80 && (buf[i + 2] === 0x98 || buf[i + 2] === 0x99);
-        if (isUtf8Curly) {
-          cur.push(0x27);
-          i += 2;
-        } else if (b >= 0x20 && b <= 0x7e) {
-          cur.push(b);
-        } else if (cur.length > 0) {
-          if (cur.length >= 3) strings.push(String.fromCharCode(...cur).trim());
-          cur = [];
-        }
-      }
-      if (cur.length >= 3) strings.push(String.fromCharCode(...cur).trim());
-      const actions = [];
-      const uuids = [];
-      const tokens = [];
-      const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/ig;
-      for (const s of strings) {
-        if (!s) continue;
-        if (s.includes("/onboarding/")) actions.push(s);
-        const um = s.match(uuidRe);
-        if (um) for (const u of um) if (!uuids.includes(u)) uuids.push(u);
-        if (tokens.length < 80) tokens.push(s);
-      }
-      return { status: resp.status, actions, uuids, tokens };
-    }`,
-    [url, method, headers, encodedBody],
-    { maxWaitMs: 30_000 },
-  );
+function extractReadableStrings(bytes: Uint8Array): string[] {
+  const strings: string[] = [];
+  let cur: number[] = [];
+  const flush = (): void => {
+    if (cur.length >= 3) {
+      const value = String.fromCharCode(...cur).trim();
+      if (value) strings.push(value);
+    }
+    cur = [];
+  };
+
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    if (b === undefined) break;
+    const isUtf8Curly =
+      b === 0xe2 && bytes[i + 1] === 0x80 && (bytes[i + 2] === 0x98 || bytes[i + 2] === 0x99);
+    if (isUtf8Curly) {
+      cur.push(0x27);
+      i += 2;
+    } else if (b >= 0x20 && b <= 0x7e) {
+      cur.push(b);
+    } else if (cur.length > 0) {
+      flush();
+    }
+  }
+  if (cur.length > 0) flush();
+  return strings;
 }
 
 function extractJetfuelError(tokens: readonly string[]): string | null {
@@ -125,7 +113,185 @@ function extractJetfuelError(tokens: readonly string[]): string | null {
 }
 
 /**
- * Execute X's dynamic Castle + Jetfuel SDUI login flow inside `@drktgh/virtual`.
+ * Decode a raw Jetfuel binary SDUI response into structured actions, UUID session tokens,
+ * form field names, challenge classification, prompt text, and error messages.
+ */
+export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
+  const strings = extractReadableStrings(bytes);
+  const actions: string[] = [];
+  const uuids: string[] = [];
+  const formFields: string[] = [];
+  const tokens: string[] = [];
+  const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+  for (const s of strings) {
+    if (s.includes("/onboarding/") && !actions.includes(s)) {
+      actions.push(s);
+    }
+    const matches = s.match(uuidRe);
+    if (matches) {
+      for (const u of matches) {
+        if (!uuids.includes(u)) uuids.push(u);
+      }
+    }
+    const lower = s.toLowerCase();
+    for (const field of KNOWN_FORM_FIELDS) {
+      if (lower === field || lower.includes(`name="${field}"`) || lower.includes(`name=${field}`)) {
+        if (!formFields.includes(field)) formFields.push(field);
+      }
+    }
+    if (tokens.length < 100) {
+      tokens.push(s);
+    }
+  }
+
+  const error = extractJetfuelError(tokens);
+  const joinedLower = `${actions.join(" ")} ${tokens.join(" ")}`.toLowerCase();
+
+  let challengeKind: JetfuelDecodedStep["challengeKind"] = "unknown";
+  if (error) {
+    challengeKind = "error";
+  } else if (
+    joinedLower.includes("login_enter_password") ||
+    (formFields.includes("password") && !joinedLower.includes("totp"))
+  ) {
+    challengeKind = "password";
+  } else if (
+    joinedLower.includes("arkose") ||
+    joinedLower.includes("funcaptcha") ||
+    joinedLower.includes("captcha")
+  ) {
+    challengeKind = "arkose";
+  } else if (
+    joinedLower.includes("totp") ||
+    joinedLower.includes("authenticator") ||
+    joinedLower.includes("two_factor") ||
+    joinedLower.includes("2fa") ||
+    joinedLower.includes("login_two_factor")
+  ) {
+    challengeKind = "totp";
+  } else if (joinedLower.includes("email_otp") || (joinedLower.includes("email") && joinedLower.includes("verification"))) {
+    challengeKind = "email_otp";
+  } else if (
+    joinedLower.includes("sms") ||
+    (joinedLower.includes("phone") && joinedLower.includes("code"))
+  ) {
+    challengeKind = "sms_otp";
+  } else if (joinedLower.includes("passkey") || joinedLower.includes("webauthn")) {
+    challengeKind = "passkey";
+  } else if (joinedLower.includes("alternate_identifier")) {
+    challengeKind = "identifier";
+  } else if (actions.length === 0 && uuids.length === 0 && !error) {
+    challengeKind = "done";
+  }
+
+  const promptText =
+    tokens.find(
+      (t) =>
+        t.length >= 12 &&
+        t.length <= 220 &&
+        !t.startsWith("/") &&
+        !t.includes("://") &&
+        !/^[0-9a-f-]{32,}$/i.test(t) &&
+        /\s/.test(t),
+    ) ?? null;
+
+  return {
+    actions,
+    uuids,
+    formFields,
+    tokens,
+    challengeKind,
+    promptText,
+    error,
+  };
+}
+
+/**
+ * Dynamically discover X's Castle SDK script (`createRequestToken`), public key (`pk_*`),
+ * Bearer token, guest activation path, and Jetfuel protocol version (`x-jf-v`).
+ */
+export async function discoverCastleAndAuth(session: VirtualSession): Promise<CastleDiscovery> {
+  const [sdkScript, pkHits, bearerHits, guestHits, jfHits, overridePk] = await Promise.all([
+    session.network.findScript(/createRequestToken\s*[:=]/),
+    session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
+    session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
+    session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
+    session.network.grep(/[`'"](JP-\d+)[`'"]/),
+    session.eval<string | null>(
+      "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
+    ),
+  ]);
+
+  const bearerToken = bearerHits[0]?.captures[0] ?? null;
+  const publicKey = overridePk ?? pkHits[0]?.captures[0] ?? null;
+  const guestActivatePath = guestHits[0]?.captures[0] ?? "/1.1/guest/activate.json";
+  const jfVersion = jfHits[0]?.captures[0] ?? DEFAULT_JF_VERSION;
+
+  if (!sdkScript || !publicKey || !bearerToken) {
+    throw new TwitterAuthError(
+      `Dynamic auth discovery incomplete (sdk=${Boolean(sdkScript)}, pk=${Boolean(publicKey)}, bearer=${Boolean(bearerToken)})`,
+    );
+  }
+
+  return {
+    sdkUrl: sdkScript.url,
+    publicKey,
+    bearerToken,
+    guestActivatePath,
+    jfVersion,
+  };
+}
+
+async function fetchJetfuel(
+  session: VirtualSession,
+  url: string,
+  method: "GET" | "POST",
+  headers: Readonly<Record<string, string>>,
+  formBody?: Readonly<Record<string, string>>,
+): Promise<JetfuelDecodedStep & { readonly status: number }> {
+  const encodedBody = formBody ? new URLSearchParams(formBody).toString() : null;
+  const raw = await session.evalAsync<RawJetfuelFetchResult>(
+    `async (targetUrl, reqMethod, reqHeaders, reqBody) => {
+      const resp = await fetch(targetUrl, {
+        method: reqMethod,
+        credentials: "include",
+        headers: reqHeaders,
+        ...(reqBody !== null ? { body: reqBody } : {}),
+      });
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < buf.length; i += chunk) {
+        binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+      }
+      return { status: resp.status, bodyBase64: btoa(binary) };
+    }`,
+    [url, method, headers, encodedBody],
+    { maxWaitMs: 30_000 },
+  );
+  const decoded = decodeJetfuelResponse(base64ToBytes(raw.bodyBase64));
+  return { status: raw.status, ...decoded };
+}
+
+function toFullJetfuelUrl(action: string): string {
+  if (action.startsWith("http")) return action;
+  return `https://jf.x.com${action.startsWith("/") ? "" : "/"}${action}`;
+}
+
+function defaultChallengeField(kind: AuthChallengeKind, fields: readonly string[]): string {
+  if (kind === "identifier" && fields.includes("text")) return "text";
+  if (kind === "arkose") return fields.includes("arkose_token") ? "arkose_token" : "challenge_response";
+  if (kind === "passkey") return fields.includes("passkey_session_token") ? "passkey_session_token" : "text";
+  if (fields.includes("challenge_response")) return "challenge_response";
+  if (fields.includes("verification_code")) return "verification_code";
+  if (fields.includes("code")) return "code";
+  if (fields.includes("text")) return "text";
+  return "challenge_response";
+}
+
+/**
+ * Execute X's dynamic Castle + Jetfuel SDUI login state machine inside `@drktgh/virtual`.
  * Never logs credentials, cookies, or minted tokens.
  */
 export async function loginWithCastleJetfuel(input: {
@@ -134,11 +300,13 @@ export async function loginWithCastleJetfuel(input: {
   readonly username: string;
   readonly password: string;
   readonly email?: string;
+  readonly onChallenge?: AuthChallengeHandler;
   readonly timezone: string;
   readonly locale: string;
 }): Promise<CastleLoginResult> {
   const { session, tx } = input;
   const discovery = await discoverCastleAndAuth(session);
+  const clientLang = normalizeClientLanguage(input.locale);
 
   await using sdk: JsHandle = await session.importModule(discovery.sdkUrl);
   await sdk.callAsync("configure", [{ pk: discovery.publicKey }]);
@@ -154,7 +322,7 @@ export async function loginWithCastleJetfuel(input: {
     const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
     const guestTx = await tx.generateForUrl(guestUrl, "POST");
     const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
-      `async (url, auth, txId) => {
+      `async (url, auth, txId, lang) => {
         const resp = await fetch(url, {
           method: "POST",
           credentials: "include",
@@ -162,13 +330,13 @@ export async function loginWithCastleJetfuel(input: {
             authorization: auth,
             "x-client-transaction-id": txId,
             "x-twitter-active-user": "yes",
-            "x-twitter-client-language": "en",
+            "x-twitter-client-language": lang,
           },
         });
         const json = await resp.json().catch(() => ({}));
         return { status: resp.status, guest_token: json.guest_token };
       }`,
-      [guestUrl, discovery.bearerToken, guestTx],
+      [guestUrl, discovery.bearerToken, guestTx, clientLang],
       { maxWaitMs: 30_000 },
     );
     if (!guestRes.guest_token) {
@@ -196,9 +364,9 @@ export async function loginWithCastleJetfuel(input: {
       ...(ct0Now ? { "x-csrf-token": ct0Now } : {}),
       "x-guest-token": guestToken,
       "x-jf-client-theme": "light",
-      "x-jf-v": "JP-5",
+      "x-jf-v": discovery.jfVersion,
       "x-twitter-active-user": "yes",
-      "x-twitter-client-language": input.locale.toLowerCase(),
+      "x-twitter-client-language": clientLang,
     };
   };
 
@@ -242,7 +410,7 @@ export async function loginWithCastleJetfuel(input: {
     },
   );
 
-  const sessionToken = begin.uuids[0];
+  let sessionToken = begin.uuids[0];
   if (!sessionToken) {
     return {
       ok: false,
@@ -250,9 +418,7 @@ export async function loginWithCastleJetfuel(input: {
       ct0: null,
       guestToken,
       storageState: await session.exportState(),
-      error:
-        extractJetfuelError(begin.tokens) ??
-        `begin_login did not return session_token (status=${begin.status})`,
+      error: begin.error ?? `begin_login did not return session_token (status=${begin.status})`,
     };
   }
 
@@ -272,27 +438,86 @@ export async function loginWithCastleJetfuel(input: {
       $castle_token: await mintCastleToken(),
     },
   );
+  sessionToken = lastStep.uuids[0] ?? sessionToken;
 
-  // Optional alternate-identifier verification challenge if X requests email confirmation.
-  const confirmAction = lastStep.actions.find((a) => a.includes("alternate_identifier"));
-  if (confirmAction && input.email) {
-    const confirmUrl = confirmAction.startsWith("http")
-      ? confirmAction
-      : `https://jf.x.com${confirmAction.startsWith("/") ? "" : "/"}${confirmAction}`;
+  let pendingChallenge: AuthChallenge | null = null;
+  for (let step = 0; step < MAX_CHALLENGE_STEPS; step += 1) {
+    const midCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+    if (midCookies.some((c) => c.name === "auth_token" && Boolean(c.value))) {
+      break;
+    }
+    if (lastStep.error || lastStep.challengeKind === "error" || lastStep.challengeKind === "done") {
+      break;
+    }
+
+    const nextAction =
+      lastStep.actions.find((a) => a.includes("/actions/")) ?? lastStep.actions[0] ?? null;
+
+    if (lastStep.challengeKind === "identifier" && input.email && nextAction) {
+      const confirmUrl = toFullJetfuelUrl(nextAction);
+      lastStep = await fetchJetfuel(
+        session,
+        confirmUrl,
+        "POST",
+        {
+          ...(await baseHeaders(confirmUrl, "POST")),
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        {
+          text: input.email,
+          session_token: sessionToken,
+          $castle_token: await mintCastleToken(),
+        },
+      );
+      sessionToken = lastStep.uuids[0] ?? sessionToken;
+      continue;
+    }
+
+    if (lastStep.challengeKind === "password" || !nextAction) {
+      break;
+    }
+
+    const kind: AuthChallengeKind = lastStep.challengeKind;
+    const actionUrl = toFullJetfuelUrl(nextAction);
+    const challenge: AuthChallenge = {
+      kind,
+      prompt: lastStep.promptText,
+      actionUrl,
+      fields: lastStep.formFields,
+      tokens: lastStep.tokens,
+    };
+
+    if (!input.onChallenge) {
+      pendingChallenge = challenge;
+      break;
+    }
+
+    const answer = await input.onChallenge(challenge);
+    if (answer === null || answer === undefined) {
+      pendingChallenge = challenge;
+      break;
+    }
+
+    const payload: Record<string, string> =
+      typeof answer === "string"
+        ? { [defaultChallengeField(kind, lastStep.formFields)]: answer }
+        : { ...answer };
+
     lastStep = await fetchJetfuel(
       session,
-      confirmUrl,
+      actionUrl,
       "POST",
       {
-        ...(await baseHeaders(confirmUrl, "POST")),
+        ...(await baseHeaders(actionUrl, "POST")),
         "content-type": "application/x-www-form-urlencoded",
       },
       {
-        text: input.email,
-        session_token: lastStep.uuids[0] ?? sessionToken,
+        ...payload,
+        session_token: sessionToken,
         $castle_token: await mintCastleToken(),
       },
     );
+    sessionToken = lastStep.uuids[0] ?? sessionToken;
   }
 
   // Warm `/home` so `ct0` / `twid` CSRF cookies are issued if needed.
@@ -320,6 +545,13 @@ export async function loginWithCastleJetfuel(input: {
     ct0,
     guestToken,
     storageState,
-    error: authToken ? null : (extractJetfuelError(lastStep.tokens) ?? "auth_token cookie not issued"),
+    ...(pendingChallenge ? { challenge: pendingChallenge } : {}),
+    error: authToken
+      ? null
+      : pendingChallenge
+        ? `Authentication challenge required: ${pendingChallenge.kind}`
+        : (lastStep.error ?? "auth_token cookie not issued"),
   };
 }
+
+export { bytesToBase64 };

@@ -31,7 +31,7 @@ export function createTimelinesNamespace(core: ClientCore): TimelinesNamespace {
         },
         providers: options.providers,
       });
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
 
     async homeLatest(options = {}) {
@@ -47,7 +47,7 @@ export function createTimelinesNamespace(core: ClientCore): TimelinesNamespace {
         },
         providers: options.providers,
       });
-      return parseTimeline(raw);
+      return parseTimeline(raw, { includeAds: options.includeAds });
     },
   };
 }

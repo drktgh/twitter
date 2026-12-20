@@ -1,5 +1,5 @@
 import { parseUser } from "../models/parsers.ts";
-import type { AccountSettings, User } from "../models/types.ts";
+import type { AccountSettings, MultiAccountEntry, User } from "../models/types.ts";
 import { getPath, type ClientCore } from "./index.ts";
 
 export interface AccountNamespace {
@@ -12,6 +12,14 @@ export interface AccountNamespace {
     readonly description?: string;
   }): Promise<unknown>;
   verifyCredentials(): Promise<User | null>;
+  /** Re-verify account password for elevated/sensitive actions (`/1.1/account/verify_password.json`). */
+  elevate(password: string): Promise<unknown>;
+  /** List signed-in accounts attached to the current multi-account cookie jar. */
+  listMultiAccounts(): Promise<readonly MultiAccountEntry[]>;
+  /** Switch the active account in the multi-account session (`/1.1/account/multi/switch.json`). */
+  switchMultiAccount(userId: string): Promise<unknown>;
+  /** Sign out of all attached multi-accounts (`/1.1/account/multi/logout_all.json`). */
+  logoutAllMultiAccounts(): Promise<unknown>;
 }
 
 function parseSettings(raw: unknown): AccountSettings {
@@ -23,6 +31,32 @@ function parseSettings(raw: unknown): AccountSettings {
     discoverableByEmail: rec.discoverable_by_email === true,
     raw,
   };
+}
+
+function parseMultiAccounts(raw: unknown): MultiAccountEntry[] {
+  const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const users = Array.isArray(rec.users) ? rec.users : [];
+  const out: MultiAccountEntry[] = [];
+  for (const item of users) {
+    if (!item || typeof item !== "object") continue;
+    const u = item as Record<string, unknown>;
+    const userId =
+      typeof u.user_id === "string"
+        ? u.user_id
+        : typeof u.user_id === "number"
+          ? String(u.user_id)
+          : "";
+    if (!userId) continue;
+    out.push({
+      userId,
+      username: typeof u.screen_name === "string" ? u.screen_name : "",
+      name: typeof u.name === "string" ? u.name : "",
+      avatarUrl: typeof u.avatar_image_url === "string" ? u.avatar_image_url : null,
+      isProtected: u.is_protected === true,
+      raw: item,
+    });
+  }
+  return out;
 }
 
 export function createAccountNamespace(core: ClientCore): AccountNamespace {
@@ -59,6 +93,41 @@ export function createAccountNamespace(core: ClientCore): AccountNamespace {
         getPath(raw, "data", "viewer", "user_results", "result") ??
         getPath(raw, "data", "viewer_v2", "user_results", "result");
       return node ? parseUser(node) : null;
+    },
+
+    elevate(password) {
+      return core.rest("/1.1/account/verify_password.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { password },
+      });
+    },
+
+    async listMultiAccounts() {
+      const raw = await core.rest("/1.1/account/multi/list.json", {
+        method: "GET",
+        requireAuth: true,
+      });
+      return parseMultiAccounts(raw);
+    },
+
+    switchMultiAccount(userId) {
+      return core.rest("/1.1/account/multi/switch.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: { user_id: userId },
+      });
+    },
+
+    logoutAllMultiAccounts() {
+      return core.rest("/1.1/account/multi/logout_all.json", {
+        method: "POST",
+        contentType: "form",
+        requireAuth: true,
+        body: {},
+      });
     },
   };
 }
