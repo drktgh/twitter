@@ -28,6 +28,22 @@ import {
 import { createAccountNamespace, type AccountNamespace } from "./namespaces/account.ts";
 import { createArticlesNamespace, type ArticlesNamespace } from "./namespaces/articles.ts";
 import { createBookmarksNamespace, type BookmarksNamespace } from "./namespaces/bookmarks.ts";
+import {
+  createAdsNamespace,
+  createDelegatesNamespace,
+  createDevicesNamespace,
+  createPremiumNamespace,
+  createProfessionalNamespace,
+  createSubscriptionsNamespace,
+  createWebPushNamespace,
+  type AdsNamespace,
+  type DelegatesNamespace,
+  type DevicesNamespace,
+  type PremiumNamespace,
+  type ProfessionalNamespace,
+  type SubscriptionsNamespace,
+  type WebPushNamespace,
+} from "./namespaces/business.ts";
 import { createCashtagsNamespace, type CashtagsNamespace } from "./namespaces/cashtags.ts";
 import { createCommunitiesNamespace, type CommunitiesNamespace } from "./namespaces/communities.ts";
 import { createDmsNamespace, type DmsNamespace } from "./namespaces/dms.ts";
@@ -53,9 +69,11 @@ import {
   type TranslateNamespace,
 } from "./namespaces/extended.ts";
 import { createGrokNamespace, type GrokNamespace } from "./namespaces/grok.ts";
+import { createHandlesNamespace, type HandlesNamespace } from "./namespaces/handles.ts";
 import type { ClientCore } from "./namespaces/index.ts";
 import { createListsNamespace, type ListsNamespace } from "./namespaces/lists.ts";
 import { createMediaNamespace, type MediaNamespace } from "./namespaces/media.ts";
+import { createMoneyNamespace, type MoneyNamespace } from "./namespaces/money.ts";
 import { createNotesNamespace, type NotesNamespace } from "./namespaces/notes.ts";
 import {
   createNotificationsNamespace,
@@ -63,10 +81,22 @@ import {
 } from "./namespaces/notifications.ts";
 import { createSearchNamespace, type SearchNamespace } from "./namespaces/search.ts";
 import { createSpacesNamespace, type SpacesNamespace } from "./namespaces/spaces.ts";
+import {
+  createInsightsNamespace,
+  createStudioNamespace,
+  type InsightsNamespace,
+  type StudioNamespace,
+} from "./namespaces/studio.ts";
 import { createTimelinesNamespace, type TimelinesNamespace } from "./namespaces/timelines.ts";
 import { createTrendsNamespace, type TrendsNamespace } from "./namespaces/trends.ts";
 import { createTweetsNamespace, type TweetsNamespace } from "./namespaces/tweets.ts";
 import { createUsersNamespace, type UsersNamespace } from "./namespaces/users.ts";
+import {
+  createXCallsNamespace,
+  createXChatNamespace,
+  type XCallsNamespace,
+  type XChatNamespace,
+} from "./namespaces/xchat.ts";
 import { loginWithCastleJetfuel } from "./runtime/castle.ts";
 import { VirtualRuntime } from "./runtime/session.ts";
 import {
@@ -194,6 +224,19 @@ export class TwitterClient implements AsyncDisposable {
   readonly sports: SportsNamespace;
   readonly elections: ElectionsNamespace;
   readonly immersive: ImmersiveNamespace;
+  readonly xchat: XChatNamespace;
+  readonly xcalls: XCallsNamespace;
+  readonly money: MoneyNamespace;
+  readonly handles: HandlesNamespace;
+  readonly studio: StudioNamespace;
+  readonly insights: InsightsNamespace;
+  readonly subscriptions: SubscriptionsNamespace;
+  readonly premium: PremiumNamespace;
+  readonly ads: AdsNamespace;
+  readonly devices: DevicesNamespace;
+  readonly webpush: WebPushNamespace;
+  readonly delegates: DelegatesNamespace;
+  readonly professional: ProfessionalNamespace;
 
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
@@ -313,6 +356,19 @@ export class TwitterClient implements AsyncDisposable {
     this.sports = createSportsNamespace(core);
     this.elections = createElectionsNamespace(core);
     this.immersive = createImmersiveNamespace(core);
+    this.xchat = createXChatNamespace(core);
+    this.xcalls = createXCallsNamespace(core);
+    this.money = createMoneyNamespace(core);
+    this.handles = createHandlesNamespace(core);
+    this.studio = createStudioNamespace(core);
+    this.insights = createInsightsNamespace(core);
+    this.subscriptions = createSubscriptionsNamespace(core);
+    this.premium = createPremiumNamespace(core);
+    this.ads = createAdsNamespace(core);
+    this.devices = createDevicesNamespace(core);
+    this.webpush = createWebPushNamespace(core);
+    this.delegates = createDelegatesNamespace(core);
+    this.professional = createProfessionalNamespace(core);
   }
 
   get isAuthenticated(): boolean {

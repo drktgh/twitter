@@ -14,6 +14,20 @@ export {
 export { collectPages, paginate, type PaginateOptions } from "./pagination.ts";
 
 export {
+  decodeProtoFields,
+  decodeVarint,
+  decryptAesGcm,
+  deriveSharedAesKey,
+  encodeProtoFields,
+  encodeVarint,
+  encryptAesGcm,
+  exportPublicKeyRaw,
+  generateEcdhKeyPair,
+  importPublicKeyRaw,
+  type ProtoFieldValue,
+} from "./crypto/e2ee.ts";
+
+export {
   CatalogIndex,
   discoverCatalog,
   discoverEntryUrl,
@@ -96,6 +110,15 @@ export type {
 export type { AccountNamespace } from "./namespaces/account.ts";
 export type { ArticlesNamespace } from "./namespaces/articles.ts";
 export type { BookmarksNamespace } from "./namespaces/bookmarks.ts";
+export type {
+  AdsNamespace,
+  DelegatesNamespace,
+  DevicesNamespace,
+  PremiumNamespace,
+  ProfessionalNamespace,
+  SubscriptionsNamespace,
+  WebPushNamespace,
+} from "./namespaces/business.ts";
 export type { CashtagChartOptions, CashtagsNamespace } from "./namespaces/cashtags.ts";
 export type { CommunitiesNamespace } from "./namespaces/communities.ts";
 export type { DmsNamespace } from "./namespaces/dms.ts";
@@ -112,8 +135,10 @@ export type {
   TranslateNamespace,
 } from "./namespaces/extended.ts";
 export type { GrokNamespace } from "./namespaces/grok.ts";
+export type { HandlesNamespace } from "./namespaces/handles.ts";
 export type { ListsNamespace, ListUpdateOptions } from "./namespaces/lists.ts";
 export type { MediaNamespace, MediaSubtitleEntry } from "./namespaces/media.ts";
+export type { MoneyAuthHeaders, MoneyNamespace } from "./namespaces/money.ts";
 export type { NotesNamespace } from "./namespaces/notes.ts";
 export type {
   NotificationTimelineType,
@@ -126,6 +151,13 @@ export type {
   SearchUsersOptions,
 } from "./namespaces/search.ts";
 export type { SpacesNamespace } from "./namespaces/spaces.ts";
+export type { InsightsNamespace, StudioNamespace } from "./namespaces/studio.ts";
+export type {
+  XCallSignalSession,
+  XCallsNamespace,
+  XChatEnvelope,
+  XChatNamespace,
+} from "./namespaces/xchat.ts";
 export type { HomeTimelineOptions, TimelinesNamespace } from "./namespaces/timelines.ts";
 export type { TrendsNamespace } from "./namespaces/trends.ts";
 export type {

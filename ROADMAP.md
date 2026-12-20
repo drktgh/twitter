@@ -69,11 +69,11 @@ Close every remaining live `x-web` op inside the shipped namespaces:
 
 ## Milestone 5 — E2EE XChat, WebRTC XCalls, X Money & Business Surfaces
 
-- [ ] **`xchat` & `xcalls`:** E2EE messaging using `@drktgh/virtual`'s native V8 `WebAssembly` for Juicebox WASM key recovery, `keyregistry` REST endpoints, ECDH/AES-GCM, protobuf codec, WebSocket events, and WebRTC voice/video signaling.
-- [ ] **`money` / X Payments (`25` ops):** Transfers, claim metadata, creator payouts (`x-xp-forwarded-with`, `x-xp-auth-token`).
-- [ ] **`handles` (Handle Marketplace, `10` ops):** Drops, search, bids, watchlists.
-- [ ] **`studio` / `analytics` (`29` ops) & `insights` (`15` ops):** Account/audience/post/video analytics (`amplify_revenue`), real-time metrics, business monitoring.
-- [ ] **`subscriptions` (`15` ops), `premium` / Verified Orgs (`56` ops), `ads` / Boost (`23` ops), `devices`, `webpush`, `delegates`, `professional`.**
+- [x] **`xchat` & `xcalls`:** E2EE messaging using `@drktgh/virtual`'s native V8 `WebAssembly` for Juicebox WASM key recovery, `keyregistry` REST endpoints, ECDH/AES-GCM, protobuf codec, WebSocket events, and WebRTC voice/video signaling.
+- [x] **`money` / X Payments (`25` ops):** Transfers, claim metadata, creator payouts (`x-xp-forwarded-with`, `x-xp-auth-token`).
+- [x] **`handles` (Handle Marketplace, `10` ops):** Drops, search, bids, watchlists.
+- [x] **`studio` / `analytics` (`29` ops) & `insights` (`15` ops):** Account/audience/post/video analytics (`amplify_revenue`), real-time metrics, business monitoring.
+- [x] **`subscriptions` (`15` ops), `premium` / Verified Orgs (`56` ops), `ads` / Boost (`23` ops), `devices`, `webpush`, `delegates`, `professional`.**
 
 ---
 
