@@ -93,4 +93,4 @@ bun run test:live   # opt-in live X integration test (X_LIVE_TEST=1)
 
 ## License
 
-MIT
+MIT — see [ROADMAP.md](ROADMAP.md) for planned parity milestones.
