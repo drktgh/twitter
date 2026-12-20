@@ -1,0 +1,25 @@
+{
+  "name": "@drktgh/twitter",
+  "version": "0.1.0",
+  "description": "Dynamic, strictly-typed Twitter/X API client powered by @drktgh/virtual",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./discovery": "./src/discovery/index.ts",
+    "./models": "./src/models/types.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test/",
+    "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts"
+  },
+  "dependencies": {
+    "@drktgh/virtual": "file:../virtual/packages/virtual",
+    "oxc-parser": "^0.163.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}
