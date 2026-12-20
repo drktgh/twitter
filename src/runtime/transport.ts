@@ -1,12 +1,12 @@
 import type { StorageState } from "@drktgh/virtual";
-import { TwitterAuthError } from "../errors.ts";
+import { TwitterAuthError, parseRateLimitHeaders } from "../errors.ts";
 import type {
   TransportMultipartField,
   TransportRequest,
   TransportResponse,
   TwitterTransport,
 } from "../types.ts";
-import type { VirtualRuntime } from "./session.ts";
+import { normalizeClientLanguage, type VirtualRuntime } from "./session.ts";
 
 interface SerializedMultipartField {
   readonly name: string;
@@ -17,13 +17,42 @@ interface SerializedMultipartField {
   readonly contentType?: string;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+/** Encode arbitrary bytes to base64 without corrupting non-UTF-8 sequences. */
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+/** Merge headers case-insensitively (normalizing all keys to lowercase). */
+export function mergeHeaders(
+  base: Readonly<Record<string, string>>,
+  overrides?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    out[k.toLowerCase()] = v;
+  }
+  if (overrides) {
+    for (const [k, v] of Object.entries(overrides)) {
+      out[k.toLowerCase()] = v;
+    }
+  }
+  return out;
+}
+
+function hasGuestExpiredErrorCode(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false;
+  const errors = (body as { readonly errors?: unknown }).errors;
+  if (!Array.isArray(errors)) return false;
+  return errors.some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const code = (entry as { readonly code?: unknown }).code;
+    return code === 88 || code === 239;
+  });
 }
 
 function serializeMultipart(fields: readonly TransportMultipartField[]): SerializedMultipartField[] {
@@ -49,7 +78,8 @@ function serializeMultipart(fields: readonly TransportMultipartField[]): Seriali
 
 /**
  * {@link TwitterTransport} executing requests inside `@drktgh/virtual` with automatic
- * Bearer auth, `x-csrf-token` / `x-guest-token`, and live `x-client-transaction-id` signing.
+ * Bearer auth, `x-csrf-token` / `x-guest-token`, guest rotation, binary-safe marshaling,
+ * and live `x-client-transaction-id` signing.
  */
 export class VirtualTwitterTransport implements TwitterTransport {
   readonly runtime: VirtualRuntime;
@@ -63,22 +93,30 @@ export class VirtualTwitterTransport implements TwitterTransport {
   }
 
   async request(req: TransportRequest): Promise<TransportResponse> {
+    return this.execute(req, true);
+  }
+
+  private async execute(
+    req: TransportRequest,
+    allowGuestRotate: boolean,
+  ): Promise<TransportResponse> {
     const { session, tx } = await this.runtime.ensureBooted();
-    await this.runtime.syncCookies();
 
     if (req.requireAuth && !this.runtime.isAuthenticated) {
       throw new TwitterAuthError(`Request requires authentication: ${req.method} ${req.url}`);
     }
 
-    const headers: Record<string, string> = {
-      accept: "*/*",
-      authorization: this.runtime.requireBearerToken(),
-      origin: "https://x.com",
-      referer: "https://x.com/",
-      "x-twitter-active-user": "yes",
-      "x-twitter-client-language": this.runtime.locale.toLowerCase(),
-      ...req.headers,
-    };
+    const headers = mergeHeaders(
+      {
+        accept: "*/*",
+        authorization: this.runtime.requireBearerToken(),
+        origin: "https://x.com",
+        referer: "https://x.com/",
+        "x-twitter-active-user": "yes",
+        "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
+      },
+      req.headers,
+    );
 
     if (this.runtime.isAuthenticated) {
       const ct0 = await this.runtime.ensureCsrfToken();
@@ -94,7 +132,9 @@ export class VirtualTwitterTransport implements TwitterTransport {
     }
 
     let textBody: string | null = null;
+    let binaryBase64: string | null = null;
     let multipart: SerializedMultipartField[] | null = null;
+
     if (req.multipart && req.multipart.length > 0) {
       multipart = serializeMultipart(req.multipart);
     } else if (req.formFields) {
@@ -105,8 +145,11 @@ export class VirtualTwitterTransport implements TwitterTransport {
     } else if (typeof req.body === "string") {
       textBody = req.body;
     } else if (req.body instanceof Uint8Array) {
-      textBody = new TextDecoder().decode(req.body);
+      binaryBase64 = bytesToBase64(req.body);
     }
+
+    const timeoutMs = req.timeoutMs ?? this.runtime.timeoutMs;
+    const keepalive = Boolean(req.keepalive);
 
     const result = await session.evalAsync<{
       readonly ok: boolean;
@@ -115,7 +158,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
       readonly headers: Record<string, string>;
       readonly text: string;
     }>(
-      `async (url, method, reqHeaders, bodyStr, parts, includeCookies) => {
+      `async (url, method, reqHeaders, bodyStr, bodyB64, parts, includeCookies, reqTimeoutMs, reqKeepalive) => {
         let body = undefined;
         if (parts && parts.length > 0) {
           const fd = new FormData();
@@ -131,15 +174,25 @@ export class VirtualTwitterTransport implements TwitterTransport {
             }
           }
           body = fd;
+        } else if (bodyB64 !== null) {
+          const raw = atob(bodyB64);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          body = bytes;
         } else if (bodyStr !== null) {
           body = bodyStr;
         }
-        const resp = await fetch(url, {
+        const init = {
           method,
           credentials: includeCookies ? "include" : "omit",
           headers: reqHeaders,
           ...(body !== undefined ? { body } : {}),
-        });
+          ...(reqKeepalive ? { keepalive: true } : {}),
+        };
+        if (reqTimeoutMs > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+          init.signal = AbortSignal.timeout(reqTimeoutMs);
+        }
+        const resp = await fetch(url, init);
         const respHeaders = {};
         if (resp.headers && typeof resp.headers.forEach === "function") {
           resp.headers.forEach((v, k) => {
@@ -149,8 +202,18 @@ export class VirtualTwitterTransport implements TwitterTransport {
         const text = await resp.text();
         return { ok: resp.ok, status: resp.status, url: resp.url || url, headers: respHeaders, text };
       }`,
-      [req.url, req.method, headers, textBody, multipart, req.includeCookies !== false],
-      { maxWaitMs: req.timeoutMs ?? 30_000 },
+      [
+        req.url,
+        req.method,
+        headers,
+        textBody,
+        binaryBase64,
+        multipart,
+        req.includeCookies !== false,
+        timeoutMs,
+        keepalive,
+      ],
+      { maxWaitMs: timeoutMs + 2_000 },
     );
 
     let json: unknown = null;
@@ -162,7 +225,27 @@ export class VirtualTwitterTransport implements TwitterTransport {
       }
     }
 
-    await this.runtime.syncCookies();
+    const shouldSyncCookies =
+      Boolean(result.headers["set-cookie"]) ||
+      req.url.includes("/guest/activate") ||
+      req.url.includes("/account/") ||
+      req.url.includes("/logout");
+    if (shouldSyncCookies) {
+      await this.runtime.syncCookies();
+    }
+
+    // Rotate expired guest tokens once on 401/429 or explicit guest-expired API codes (88 / 239).
+    if (
+      allowGuestRotate &&
+      !this.runtime.isAuthenticated &&
+      (result.status === 401 || result.status === 429 || hasGuestExpiredErrorCode(json))
+    ) {
+      this.runtime.invalidateGuestToken();
+      await this.runtime.ensureGuestToken();
+      return this.execute(req, false);
+    }
+
+    const rateLimit = parseRateLimitHeaders(result.headers);
     return {
       ok: result.ok,
       status: result.status,
@@ -170,6 +253,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
       headers: result.headers,
       text: result.text,
       json,
+      rateLimit,
     };
   }
 

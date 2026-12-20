@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { TwitterCatalogError } from "../errors.ts";
+import type { ProviderBinding } from "./providers.ts";
 
 const X_ORIGIN = "https://x.com";
 const X_ASSET_BASE = "https://abs.twimg.com/x-web/x-web/";
@@ -45,6 +46,7 @@ export interface DiscoveredGraphQLOperation {
   readonly kind: "query" | "mutation" | "subscription";
   readonly url: string;
   readonly chunk: string;
+  readonly text?: string | null;
   readonly metadata: OperationMetadata;
   readonly request: RequestTemplate;
   readonly variables?: readonly string[];
@@ -67,6 +69,8 @@ export interface XApiCatalog {
   readonly build: string | null;
   readonly entry: string | null;
   readonly entries?: readonly string[];
+  readonly startupChunk?: string | null;
+  readonly providers?: Readonly<Record<string, ProviderBinding>>;
   readonly graphql: {
     readonly endpoint: string;
     readonly operations: readonly DiscoveredGraphQLOperation[];
@@ -85,6 +89,7 @@ export interface DiscoverCatalogOptions {
   readonly assetBase?: string;
   readonly concurrency?: number;
   readonly fetchHtml?: (url: string) => Promise<string>;
+  readonly fetchChunk?: (url: string) => Promise<string | null>;
 }
 
 interface AstNode {
@@ -96,11 +101,24 @@ function isAstNode(value: unknown): value is AstNode {
   return typeof value === "object" && value !== null && "type" in value;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function unwrapParens(node: unknown): AstNode | null {
+  let cur: unknown = node;
+  while (isAstNode(cur) && cur.type === "ParenthesizedExpression") {
+    cur = cur.expression;
+  }
+  return isAstNode(cur) ? cur : null;
+}
+
 function propKeyName(prop: AstNode): string | null {
   const key = prop.key;
   if (!isAstNode(key)) return null;
   if (key.type === "Identifier" && typeof key.name === "string") return key.name;
   if (key.type === "Literal" && typeof key.value === "string") return key.value;
+  if (key.type === "TemplateLiteral") return staticString(key);
   return null;
 }
 
@@ -115,8 +133,9 @@ function staticString(node: unknown): string | null {
     node.quasis.length === 1
   ) {
     const quasi = node.quasis[0];
-    if (isAstNode(quasi) && isAstNode(quasi.value) && typeof quasi.value.cooked === "string") {
-      return quasi.value.cooked;
+    if (isAstNode(quasi) && isRecord(quasi.value)) {
+      const cooked = quasi.value.cooked ?? quasi.value.raw;
+      if (typeof cooked === "string") return cooked;
     }
   }
   return null;
@@ -136,6 +155,42 @@ function staticBoolean(node: unknown): boolean | null {
   return null;
 }
 
+function staticPrimitive(node: unknown): { readonly ok: true; readonly value: unknown } | null {
+  if (!isAstNode(node)) return null;
+  if (node.type === "NullLiteral") return { ok: true, value: null };
+  if (node.type === "Literal") {
+    const v = node.value;
+    if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      return { ok: true, value: v };
+    }
+    return null;
+  }
+  const str = staticString(node);
+  if (str !== null) return { ok: true, value: str };
+  if (node.type === "UnaryExpression") {
+    const inner = staticPrimitive(node.argument);
+    if (!inner) return null;
+    if (node.operator === "!") return { ok: true, value: !inner.value };
+    if (node.operator === "-" && typeof inner.value === "number") {
+      return { ok: true, value: -inner.value };
+    }
+    if (node.operator === "+") {
+      const n = Number(inner.value);
+      return Number.isFinite(n) ? { ok: true, value: n } : null;
+    }
+  }
+  if (node.type === "ArrayExpression" && Array.isArray(node.elements)) {
+    const out: unknown[] = [];
+    for (const el of node.elements) {
+      const parsed = staticPrimitive(el);
+      if (!parsed) return null;
+      out.push(parsed.value);
+    }
+    return { ok: true, value: out };
+  }
+  return null;
+}
+
 function walkAst(node: unknown, visit: (n: AstNode) => void): void {
   if (!isAstNode(node)) return;
   visit(node);
@@ -144,6 +199,233 @@ function walkAst(node: unknown, visit: (n: AstNode) => void): void {
       for (const item of val) walkAst(item, visit);
     } else if (isAstNode(val)) {
       walkAst(val, visit);
+    }
+  }
+}
+
+function astContainsString(node: unknown, needle: string): boolean {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    const s = staticString(n);
+    if (s && s.includes(needle)) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function astContainsMemberProp(node: unknown, propName: string): boolean {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    if (
+      n.type === "MemberExpression" &&
+      n.computed !== true &&
+      isAstNode(n.property) &&
+      n.property.type === "Identifier" &&
+      n.property.name === propName
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function resolveRelativeChunk(fromChunk: string, specifier: string): string {
+  const cleanFrom = fromChunk.replace(/^\/+/, "");
+  const dir = posix.dirname(cleanFrom);
+  const joined = dir === "." ? specifier : posix.join(dir, specifier);
+  return posix.normalize(joined).replace(/^\/+/, "");
+}
+
+function collectObjectProp(obj: AstNode, propName: string): AstNode | null {
+  if (obj.type !== "ObjectExpression" || !Array.isArray(obj.properties)) return null;
+  for (const prop of obj.properties) {
+    if (!isAstNode(prop) || prop.type !== "Property") continue;
+    if (propKeyName(prop) === propName && isAstNode(prop.value)) {
+      return prop.value;
+    }
+  }
+  return null;
+}
+
+function collectLocalArgsFromNode(
+  node: unknown,
+  scopeVars: ReadonlyMap<string, AstNode>,
+  variables: Set<string>,
+  provided: Set<string>,
+  visited = new Set<string>(),
+): void {
+  if (!isAstNode(node)) return;
+  if (node.type === "Identifier" && typeof node.name === "string") {
+    if (visited.has(node.name)) return;
+    visited.add(node.name);
+    const bound = scopeVars.get(node.name);
+    if (bound) {
+      collectLocalArgsFromNode(bound, scopeVars, variables, provided, visited);
+    }
+    return;
+  }
+  if (node.type === "ArrayExpression" && Array.isArray(node.elements)) {
+    for (const el of node.elements) {
+      collectLocalArgsFromNode(el, scopeVars, variables, provided, visited);
+    }
+    return;
+  }
+  if (node.type === "ObjectExpression" && Array.isArray(node.properties)) {
+    let kind: string | null = null;
+    let name: string | null = null;
+    for (const prop of node.properties) {
+      if (!isAstNode(prop) || prop.type !== "Property") continue;
+      const k = propKeyName(prop);
+      if (k === "kind") kind = staticString(prop.value);
+      else if (k === "name") name = staticString(prop.value);
+    }
+    if (kind === "LocalArgument" && name) {
+      if (name.startsWith("__relay_internal__pv__")) {
+        provided.add(name);
+      } else {
+        variables.add(name);
+      }
+    }
+  }
+}
+
+function collectScopeBindings(fnNode: AstNode): Map<string, AstNode> {
+  const vars = new Map<string, AstNode>();
+  const body = fnNode.body;
+  if (!isAstNode(body) || !Array.isArray(body.body)) return vars;
+  for (const stmt of body.body) {
+    if (!isAstNode(stmt) || stmt.type !== "VariableDeclaration" || !Array.isArray(stmt.declarations)) {
+      continue;
+    }
+    for (const decl of stmt.declarations) {
+      if (
+        isAstNode(decl) &&
+        decl.type === "VariableDeclarator" &&
+        isAstNode(decl.id) &&
+        decl.id.type === "Identifier" &&
+        typeof decl.id.name === "string" &&
+        isAstNode(decl.init)
+      ) {
+        vars.set(decl.id.name, decl.init);
+      }
+    }
+  }
+  return vars;
+}
+
+function extractArgsFromRequestObject(
+  requestObj: AstNode,
+  scopeVars: ReadonlyMap<string, AstNode>,
+): { readonly variables: readonly string[]; readonly providedVariables: readonly string[] } {
+  const variables = new Set<string>();
+  const provided = new Set<string>();
+
+  const paramsNode = collectObjectProp(requestObj, "params");
+  if (paramsNode) {
+    const pvNode = collectObjectProp(paramsNode, "providedVariables");
+    if (pvNode && pvNode.type === "ObjectExpression" && Array.isArray(pvNode.properties)) {
+      for (const prop of pvNode.properties) {
+        if (!isAstNode(prop) || prop.type !== "Property") continue;
+        const key = propKeyName(prop);
+        if (key) provided.add(key);
+      }
+    }
+  }
+
+  for (const branchName of ["operation", "fragment"] as const) {
+    const branch = collectObjectProp(requestObj, branchName);
+    if (!branch) continue;
+    const argDefs = collectObjectProp(branch, "argumentDefinitions");
+    if (argDefs) {
+      collectLocalArgsFromNode(argDefs, scopeVars, variables, provided);
+    }
+  }
+
+  return {
+    variables: [...variables].sort(),
+    providedVariables: [...provided].sort(),
+  };
+}
+
+function extractStaticHeadersObject(node: unknown, out: Record<string, string>): void {
+  if (!isAstNode(node) || node.type !== "ObjectExpression" || !Array.isArray(node.properties)) {
+    return;
+  }
+  for (const prop of node.properties) {
+    if (!isAstNode(prop) || prop.type !== "Property") continue;
+    if (prop.computed === true) continue;
+    const key = propKeyName(prop);
+    const val = staticString(prop.value);
+    if (key && val !== null) {
+      out[key] = val;
+    }
+  }
+}
+
+function extractMetadataHeaders(metaNode: AstNode, out: Record<string, string>): void {
+  if (metaNode.type !== "ObjectExpression" || !Array.isArray(metaNode.properties)) return;
+  for (const mProp of metaNode.properties) {
+    if (!isAstNode(mProp)) continue;
+    if (mProp.type === "Property" && propKeyName(mProp) === "headers") {
+      extractStaticHeadersObject(mProp.value, out);
+    } else if (mProp.type === "SpreadElement" && isAstNode(mProp.argument)) {
+      const arg = mProp.argument;
+      if (arg.type === "LogicalExpression" && arg.operator === "&&" && isAstNode(arg.right)) {
+        const nestedHeaders = collectObjectProp(arg.right, "headers");
+        if (nestedHeaders) extractStaticHeadersObject(nestedHeaders, out);
+      } else if (arg.type === "ConditionalExpression") {
+        if (isAstNode(arg.consequent)) {
+          const nested = collectObjectProp(arg.consequent, "headers");
+          if (nested) extractStaticHeadersObject(nested, out);
+        }
+        if (isAstNode(arg.alternate)) {
+          const nested = collectObjectProp(arg.alternate, "headers");
+          if (nested) extractStaticHeadersObject(nested, out);
+        }
+      }
+    }
+  }
+}
+
+function walkAstWithEnclosing(
+  node: unknown,
+  enclosingRequest: AstNode | null,
+  scopeVars: ReadonlyMap<string, AstNode>,
+  visit: (n: AstNode, enclosingRequest: AstNode | null, scopeVars: ReadonlyMap<string, AstNode>) => void,
+): void {
+  if (!isAstNode(node)) return;
+
+  let nextScope = scopeVars;
+  if (node.type === "FunctionExpression" || node.type === "FunctionDeclaration") {
+    const local = collectScopeBindings(node);
+    if (local.size > 0) {
+      const merged = new Map(scopeVars);
+      for (const [k, v] of local) merged.set(k, v);
+      nextScope = merged;
+    }
+  }
+
+  let nextReq = enclosingRequest;
+  if (node.type === "ObjectExpression" && collectObjectProp(node, "params")) {
+    const kindStr = staticString(collectObjectProp(node, "kind"));
+    if (
+      kindStr === "Request" ||
+      collectObjectProp(node, "operation") !== null ||
+      collectObjectProp(node, "fragment") !== null
+    ) {
+      nextReq = node;
+    }
+  }
+
+  visit(node, nextReq, nextScope);
+  for (const val of Object.values(node)) {
+    if (Array.isArray(val)) {
+      for (const item of val) walkAstWithEnclosing(item, nextReq, nextScope, visit);
+    } else if (isAstNode(val)) {
+      walkAstWithEnclosing(val, nextReq, nextScope, visit);
     }
   }
 }
@@ -186,8 +468,8 @@ export function extractChunkRefs(source: string, file = ""): string[] {
 }
 
 /**
- * Extract argument names and `__relay_internal__pv__*` provider keys for a named Relay
- * operation directly from a cached chunk's JS source.
+ * Extract argument names and `__relay_internal__pv__*` provider keys strictly for a named
+ * Relay operation using AST-scoped Request traversal (preventing adjacent-operation bleed).
  */
 export function extractOperationArgsFromSource(
   source: string,
@@ -196,49 +478,47 @@ export function extractOperationArgsFromSource(
   const variables = new Set<string>();
   const provided = new Set<string>();
 
-  const candidates = [`\`${operationName}\``, `"${operationName}"`, `'${operationName}'`];
-  for (const needle of candidates) {
-    let offset = 0;
-    while (offset < source.length) {
-      const idx = source.indexOf(needle, offset);
-      if (idx < 0) break;
-      offset = idx + needle.length;
-      const window = source.slice(Math.max(0, idx - 3_500), Math.min(source.length, idx + 4_500));
+  let ast: unknown;
+  try {
+    ast = parseSync("operation-chunk.js", source, { sourceType: "module" }).program;
+  } catch {
+    return { variables: [], providedVariables: [] };
+  }
 
-      for (const m of window.matchAll(
-        /kind\s*:\s*[`"']LocalArgument[`"']\s*,\s*name\s*:\s*[`"']([^`"']+)[`"']/g,
-      )) {
-        const argName = m[1];
-        if (!argName) continue;
-        if (argName.startsWith("__relay_internal__pv__")) {
-          provided.add(argName);
-        } else {
-          variables.add(argName);
-        }
-      }
+  let matched = false;
+  walkAstWithEnclosing(ast, null, new Map(), (node, _enclosing, scopeVars) => {
+    if (node.type !== "ObjectExpression") return;
+    if (staticString(collectObjectProp(node, "kind")) !== "Request") return;
+    const paramsNode = collectObjectProp(node, "params");
+    const paramsName = paramsNode ? staticString(collectObjectProp(paramsNode, "name")) : null;
+    const opNode = collectObjectProp(node, "operation");
+    const opName = opNode ? staticString(collectObjectProp(opNode, "name")) : null;
+    const fragNode = collectObjectProp(node, "fragment");
+    const fragName = fragNode ? staticString(collectObjectProp(fragNode, "name")) : null;
 
-      const pvBlockIdx = window.search(/providedVariables\s*:\s*\{/);
-      if (pvBlockIdx >= 0) {
-        let depth = 0;
-        let end = window.indexOf("{", pvBlockIdx);
-        for (; end < window.length; end += 1) {
-          const ch = window[end];
-          if (ch === "{") depth += 1;
-          else if (ch === "}") {
-            depth -= 1;
-            if (depth === 0) break;
-          }
-        }
-        const pvBlock = window.slice(pvBlockIdx, end + 1);
-        for (const m of pvBlock.matchAll(/(__relay_internal__pv__[A-Za-z0-9_]+)/g)) {
-          if (m[1]) provided.add(m[1]);
-        }
-      }
-
-      for (const m of window.matchAll(/(__relay_internal__pv__[A-Za-z0-9_]+)/g)) {
-        if (m[1]) provided.add(m[1]);
-      }
+    if (paramsName === operationName || opName === operationName || fragName === operationName) {
+      matched = true;
+      const extracted = extractArgsFromRequestObject(node, scopeVars);
+      for (const v of extracted.variables) variables.add(v);
+      for (const p of extracted.providedVariables) provided.add(p);
     }
+  });
+
+  if (!matched) {
+    // Fallback for standalone params objects without an enclosing Request wrapper.
+    walkAst(ast, (node) => {
+      if (node.type !== "ObjectExpression") return;
+      const name = staticString(collectObjectProp(node, "name"));
+      if (name !== operationName) return;
+      const pvNode = collectObjectProp(node, "providedVariables");
+      if (pvNode && pvNode.type === "ObjectExpression" && Array.isArray(pvNode.properties)) {
+        for (const prop of pvNode.properties) {
+          if (!isAstNode(prop) || prop.type !== "Property") continue;
+          const key = propKeyName(prop);
+          if (key) provided.add(key);
+        }
+      }
+    });
   }
 
   return {
@@ -265,7 +545,7 @@ function defaultRestHeaders(): RequestHeaderTemplate[] {
   ];
 }
 
-/** Parse persisted Relay GraphQL operations from a single JS bundle chunk. */
+/** Parse persisted and non-persisted Relay GraphQL operations from a single JS bundle chunk. */
 export function parseRelayOperations(
   source: string,
   chunk: string,
@@ -283,11 +563,13 @@ export function parseRelayOperations(
 
   const byName = new Map<string, DiscoveredGraphQLOperation>();
 
-  walkAst(ast, (node) => {
+  walkAstWithEnclosing(ast, null, new Map(), (node, enclosingRequest, scopeVars) => {
     if (node.type !== "ObjectExpression" || !Array.isArray(node.properties)) return;
 
     let name: string | null = null;
     let id: string | null = null;
+    let text: string | null = null;
+    let hasTextField = false;
     let kind: "query" | "mutation" | "subscription" | null = null;
     const provided = new Set<string>();
     const metadata: {
@@ -311,18 +593,29 @@ export function parseRelayOperations(
 
       if (key === "name") name = staticString(prop.value);
       else if (key === "id") id = staticString(prop.value);
-      else if (key === "operationKind") {
+      else if (key === "text") {
+        hasTextField = true;
+        text = staticString(prop.value);
+      } else if (key === "operationKind") {
         const opKind = staticString(prop.value);
         if (opKind === "query" || opKind === "mutation" || opKind === "subscription") {
           kind = opKind;
         }
-      } else if (key === "providedVariables" && isAstNode(prop.value) && Array.isArray(prop.value.properties)) {
+      } else if (
+        key === "providedVariables" &&
+        isAstNode(prop.value) &&
+        Array.isArray(prop.value.properties)
+      ) {
         for (const pvProp of prop.value.properties) {
           if (!isAstNode(pvProp) || pvProp.type !== "Property") continue;
           const pvKey = propKeyName(pvProp);
           if (pvKey) provided.add(pvKey);
         }
-      } else if (key === "metadata" && isAstNode(prop.value) && Array.isArray(prop.value.properties)) {
+      } else if (
+        key === "metadata" &&
+        isAstNode(prop.value) &&
+        Array.isArray(prop.value.properties)
+      ) {
         for (const mProp of prop.value.properties) {
           if (!isAstNode(mProp) || mProp.type !== "Property") continue;
           const mk = propKeyName(mProp);
@@ -335,32 +628,40 @@ export function parseRelayOperations(
             metadata.getSendVariables = staticBoolean(mProp.value) ?? false;
           }
         }
+        extractMetadataHeaders(prop.value, metadata.headers);
       }
     }
 
-    if (!name || !id || !kind) return;
+    if (!name || !kind) return;
+    const isNonPersisted = !id && hasTextField && Boolean(text);
+    if (!id && !isNonPersisted) return;
+
     const method =
-      kind === "mutation" || metadata.forcePost || metadata.getSendVariables ? "POST" : "GET";
-    const url = `${X_API_ORIGIN}/graphql/${id}/${name}`;
+      kind === "mutation" || metadata.forcePost || metadata.getSendVariables || isNonPersisted
+        ? "POST"
+        : "GET";
+    const resolvedId = id ?? "";
+    const url = resolvedId ? `${X_API_ORIGIN}/graphql/${resolvedId}/${name}` : `${X_API_ORIGIN}/graphql`;
     const existing = byName.get(name);
     const mergedProvided = new Set<string>([
       ...(existing?.providedVariables ?? []),
       ...provided,
     ]);
-    const extracted = extractOperationArgsFromSource(source, name);
-    for (const p of extracted.providedVariables) mergedProvided.add(p);
+    const mergedVars = new Set<string>(existing?.variables ?? []);
 
-    const mergedVars = new Set<string>([
-      ...(existing?.variables ?? []),
-      ...extracted.variables,
-    ]);
+    if (enclosingRequest) {
+      const scopedArgs = extractArgsFromRequestObject(enclosingRequest, scopeVars);
+      for (const v of scopedArgs.variables) mergedVars.add(v);
+      for (const p of scopedArgs.providedVariables) mergedProvided.add(p);
+    }
 
     byName.set(name, {
       name,
-      id,
+      id: resolvedId,
       kind,
       url,
       chunk,
+      ...(isNonPersisted && text ? { text } : {}),
       metadata,
       request: {
         method,
@@ -368,7 +669,13 @@ export function parseRelayOperations(
         headers: defaultGraphQLHeaders(),
         body:
           method === "POST"
-            ? { contentType: "application/json", kind: "json", shape: { queryId: id, variables: "<GraphQL variables>" } }
+            ? {
+                contentType: "application/json",
+                kind: "json",
+                shape: isNonPersisted
+                  ? { query: "<GraphQL document>", variables: "<GraphQL variables>" }
+                  : { queryId: resolvedId, variables: "<GraphQL variables>" },
+              }
             : null,
       },
       variables: [...mergedVars].sort(),
@@ -377,6 +684,740 @@ export function parseRelayOperations(
   });
 
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// ---------------------------------------------------------------------------
+// Cross-chunk AST Relay provider binding extractor (zero hardcoded flag tables)
+// ---------------------------------------------------------------------------
+
+interface ImportRef {
+  readonly fromChunk: string;
+  readonly imported: string; // "*" for namespace import
+}
+
+interface CjsExportRef {
+  readonly localName: string;
+}
+
+interface ChunkProviderIndex {
+  readonly path: string;
+  readonly ast: AstNode;
+  readonly imports: Map<string, ImportRef>;
+  readonly exports: Map<string, string>; // exportedName -> localName
+  readonly localDefs: Map<string, AstNode>; // module-level localName -> RHS / FunctionDeclaration / ObjectExpression
+  readonly cjsModules: Map<string, { readonly localVars: Map<string, AstNode>; readonly exports: Map<string, CjsExportRef> }>; // moduleId -> bindings
+  readonly cjsAliases: Map<string, string>; // localIdent -> moduleId (from `var P = r("module-id")`)
+  readonly providedUses: Array<{ readonly key: string; readonly expr: AstNode; readonly modId: string | null }>;
+  readonly helperRefs: {
+    registerFnNames: Set<string>;
+    requireFnNames: Set<string>;
+    defineExportsFnNames: Set<string>;
+  };
+}
+
+const PROVIDER_CHUNK_MARKERS = [
+  "__relay_internal__pv__",
+  "Relay feature-switch provider for ",
+  "getValueWithoutImpression",
+  "canAccessPayments",
+  "relay-provider",
+  "x-tfe-user-id",
+];
+
+function isRelevantProviderChunk(source: string): boolean {
+  for (const marker of PROVIDER_CHUNK_MARKERS) {
+    if (source.includes(marker)) return true;
+  }
+  return false;
+}
+
+function astContainsForIn(node: unknown): boolean {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    if (n.type === "ForInStatement") {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function astContainsPropKey(node: unknown, keyName: string): boolean {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    if (n.type === "Property" && propKeyName(n) === keyName) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function indexChunkForProviders(
+  path: string,
+  source: string,
+  helperCache: {
+    resolved: boolean;
+    helperExports: Map<string, "register" | "require" | "defineExports">;
+  },
+  allChunks: ReadonlyMap<string, string>,
+): ChunkProviderIndex | null {
+  let ast: unknown;
+  try {
+    ast = parseSync(path, source, { sourceType: "module" }).program;
+  } catch {
+    return null;
+  }
+  if (!isAstNode(ast)) return null;
+
+  if (!helperCache.resolved) {
+    helperCache.resolved = true;
+    for (const [cPath, cSrc] of allChunks) {
+      if (!cSrc.includes("Shared chunk ") || !cSrc.includes("was not registered")) continue;
+      let hAst: unknown;
+      try {
+        hAst = parseSync(cPath, cSrc, { sourceType: "module" }).program;
+      } catch {
+        continue;
+      }
+      if (!isAstNode(hAst) || !Array.isArray(hAst.body)) continue;
+      const roles = new Map<string, "register" | "require" | "defineExports">();
+      walkAst(hAst, (n) => {
+        if (n.type !== "VariableDeclarator" || !isAstNode(n.id) || n.id.type !== "Identifier") return;
+        if (typeof n.id.name !== "string" || !isAstNode(n.init)) return;
+        if (n.init.type !== "ArrowFunctionExpression" && n.init.type !== "FunctionExpression") return;
+        if (astContainsString(n.init, "Shared chunk ") && astContainsString(n.init, "was not registered")) {
+          roles.set(n.id.name, "require");
+        } else if (Array.isArray(n.init.params) && n.init.params.length === 2) {
+          if (
+            astContainsForIn(n.init.body) &&
+            astContainsPropKey(n.init.body, "enumerable") &&
+            astContainsPropKey(n.init.body, "get") &&
+            !astContainsMemberProp(n.init.body, "setPrototypeOf")
+          ) {
+            roles.set(n.id.name, "defineExports");
+          } else if (!astContainsForIn(n.init.body)) {
+            let hasIn = false;
+            walkAst(n.init.body, (inner) => {
+              if (inner.type === "BinaryExpression" && inner.operator === "in") hasIn = true;
+            });
+            if (hasIn) roles.set(n.id.name, "register");
+          }
+        }
+      });
+      for (const stmt of hAst.body) {
+        if (isAstNode(stmt) && stmt.type === "ExportNamedDeclaration" && Array.isArray(stmt.specifiers)) {
+          for (const spec of stmt.specifiers) {
+            if (
+              isAstNode(spec) &&
+              isAstNode(spec.local) &&
+              spec.local.type === "Identifier" &&
+              typeof spec.local.name === "string" &&
+              isAstNode(spec.exported) &&
+              spec.exported.type === "Identifier" &&
+              typeof spec.exported.name === "string"
+            ) {
+              const role = roles.get(spec.local.name);
+              if (role) helperCache.helperExports.set(`${cPath}::${spec.exported.name}`, role);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const imports = new Map<string, ImportRef>();
+  const exportsMap = new Map<string, string>();
+  const localDefs = new Map<string, AstNode>();
+  const cjsModules = new Map<
+    string,
+    { readonly localVars: Map<string, AstNode>; readonly exports: Map<string, CjsExportRef> }
+  >();
+  const cjsAliases = new Map<string, string>();
+  const providedUses: Array<{ readonly key: string; readonly expr: AstNode; readonly modId: string | null }> = [];
+  const registerFnNames = new Set<string>();
+  const requireFnNames = new Set<string>();
+  const defineExportsFnNames = new Set<string>();
+
+  if (Array.isArray(ast.body)) {
+    for (const stmt of ast.body) {
+      if (!isAstNode(stmt)) continue;
+      if (stmt.type === "ImportDeclaration") {
+        const specSrc = isAstNode(stmt.source) ? staticString(stmt.source) : null;
+        if (!specSrc || !specSrc.startsWith(".") || !Array.isArray(stmt.specifiers)) continue;
+        const targetChunk = resolveRelativeChunk(path, specSrc);
+        for (const spec of stmt.specifiers) {
+          if (!isAstNode(spec) || !isAstNode(spec.local) || spec.local.type !== "Identifier") continue;
+          if (typeof spec.local.name !== "string") continue;
+          if (spec.type === "ImportNamespaceSpecifier") {
+            imports.set(spec.local.name, { fromChunk: targetChunk, imported: "*" });
+          } else if (
+            spec.type === "ImportSpecifier" &&
+            isAstNode(spec.imported) &&
+            spec.imported.type === "Identifier" &&
+            typeof spec.imported.name === "string"
+          ) {
+            imports.set(spec.local.name, { fromChunk: targetChunk, imported: spec.imported.name });
+          }
+        }
+      } else if (stmt.type === "ExportNamedDeclaration") {
+        if (Array.isArray(stmt.specifiers) && !stmt.source) {
+          for (const spec of stmt.specifiers) {
+            if (
+              isAstNode(spec) &&
+              isAstNode(spec.local) &&
+              spec.local.type === "Identifier" &&
+              typeof spec.local.name === "string" &&
+              isAstNode(spec.exported) &&
+              spec.exported.type === "Identifier" &&
+              typeof spec.exported.name === "string"
+            ) {
+              exportsMap.set(spec.exported.name, spec.local.name);
+            }
+          }
+        }
+        if (isAstNode(stmt.declaration) && stmt.declaration.type === "FunctionDeclaration") {
+          const id = stmt.declaration.id;
+          if (isAstNode(id) && id.type === "Identifier" && typeof id.name === "string") {
+            exportsMap.set(id.name, id.name);
+            localDefs.set(id.name, stmt.declaration);
+          }
+        }
+      }
+    }
+  }
+
+  for (const [localName, ref] of imports) {
+    const role = helperCache.helperExports.get(`${ref.fromChunk}::${ref.imported}`);
+    if (role === "register") registerFnNames.add(localName);
+    else if (role === "require") requireFnNames.add(localName);
+    else if (role === "defineExports") defineExportsFnNames.add(localName);
+  }
+
+  const walkModuleScope = (node: unknown, enclosingModId: string | null): void => {
+    if (!isAstNode(node)) return;
+
+    // Detect Rolldown shared module registrations: registerFn("mod-id", (exports) => { ... })
+    if (
+      node.type === "CallExpression" &&
+      isAstNode(node.callee) &&
+      node.callee.type === "Identifier" &&
+      typeof node.callee.name === "string" &&
+      registerFnNames.has(node.callee.name) &&
+      Array.isArray(node.arguments) &&
+      node.arguments.length === 2
+    ) {
+      const modId = staticString(node.arguments[0]);
+      const factoryFn = unwrapParens(node.arguments[1]);
+      if (
+        modId &&
+        factoryFn &&
+        (factoryFn.type === "ArrowFunctionExpression" || factoryFn.type === "FunctionExpression")
+      ) {
+        const exportsParam =
+          Array.isArray(factoryFn.params) &&
+          isAstNode(factoryFn.params[0]) &&
+          factoryFn.params[0].type === "Identifier" &&
+          typeof factoryFn.params[0].name === "string"
+            ? factoryFn.params[0].name
+            : null;
+        const modLocalVars = new Map<string, AstNode>();
+        const modExports = new Map<string, CjsExportRef>();
+        walkAst(factoryFn.body, (inner) => {
+          if (
+            inner.type === "VariableDeclarator" &&
+            isAstNode(inner.id) &&
+            inner.id.type === "Identifier" &&
+            typeof inner.id.name === "string" &&
+            isAstNode(inner.init)
+          ) {
+            if (
+              inner.init.type === "CallExpression" &&
+              isAstNode(inner.init.callee) &&
+              inner.init.callee.type === "Identifier" &&
+              typeof inner.init.callee.name === "string" &&
+              requireFnNames.has(inner.init.callee.name) &&
+              Array.isArray(inner.init.arguments) &&
+              inner.init.arguments.length === 1
+            ) {
+              const reqModId = staticString(inner.init.arguments[0]);
+              if (reqModId) cjsAliases.set(`${modId}::${inner.id.name}`, reqModId);
+            }
+            modLocalVars.set(inner.id.name, inner.init);
+          } else if (
+            inner.type === "AssignmentExpression" &&
+            inner.operator === "=" &&
+            isAstNode(inner.left) &&
+            inner.left.type === "Identifier" &&
+            typeof inner.left.name === "string" &&
+            isAstNode(inner.right) &&
+            (inner.right.type === "CallExpression" || inner.right.type === "ObjectExpression")
+          ) {
+            if (
+              inner.right.type === "CallExpression" &&
+              isAstNode(inner.right.callee) &&
+              inner.right.callee.type === "Identifier" &&
+              typeof inner.right.callee.name === "string" &&
+              requireFnNames.has(inner.right.callee.name) &&
+              Array.isArray(inner.right.arguments) &&
+              inner.right.arguments.length === 1
+            ) {
+              const reqModId = staticString(inner.right.arguments[0]);
+              if (reqModId) cjsAliases.set(`${modId}::${inner.left.name}`, reqModId);
+            }
+            modLocalVars.set(inner.left.name, inner.right);
+          } else if (
+            inner.type === "CallExpression" &&
+            isAstNode(inner.callee) &&
+            inner.callee.type === "Identifier" &&
+            typeof inner.callee.name === "string" &&
+            defineExportsFnNames.has(inner.callee.name) &&
+            Array.isArray(inner.arguments) &&
+            inner.arguments.length === 2
+          ) {
+            const firstArg = inner.arguments[0];
+            const mapObj = inner.arguments[1];
+            if (
+              exportsParam &&
+              isAstNode(firstArg) &&
+              firstArg.type === "Identifier" &&
+              firstArg.name === exportsParam &&
+              isAstNode(mapObj) &&
+              mapObj.type === "ObjectExpression" &&
+              Array.isArray(mapObj.properties)
+            ) {
+              for (const prop of mapObj.properties) {
+                if (!isAstNode(prop) || prop.type !== "Property") continue;
+                const expName = propKeyName(prop);
+                const val = prop.value;
+                if (
+                  expName &&
+                  isAstNode(val) &&
+                  (val.type === "ArrowFunctionExpression" || val.type === "FunctionExpression") &&
+                  isAstNode(val.body) &&
+                  val.body.type === "Identifier" &&
+                  typeof val.body.name === "string"
+                ) {
+                  modExports.set(expName, { localName: val.body.name });
+                }
+              }
+            }
+          }
+        });
+        cjsModules.set(modId, { localVars: modLocalVars, exports: modExports });
+        walkModuleScope(factoryFn.body, modId);
+        return;
+      }
+    }
+
+    // Only record into module-level `localDefs` when NOT inside a Rolldown registerFn body.
+    if (enclosingModId === null) {
+      if (
+        node.type === "FunctionDeclaration" &&
+        isAstNode(node.id) &&
+        node.id.type === "Identifier" &&
+        typeof node.id.name === "string"
+      ) {
+        if (!localDefs.has(node.id.name)) {
+          localDefs.set(node.id.name, node);
+        }
+      }
+
+      if (
+        node.type === "VariableDeclarator" &&
+        isAstNode(node.id) &&
+        node.id.type === "Identifier" &&
+        typeof node.id.name === "string" &&
+        isAstNode(node.init)
+      ) {
+        const name = node.id.name;
+        if (
+          node.init.type === "CallExpression" &&
+          isAstNode(node.init.callee) &&
+          node.init.callee.type === "Identifier" &&
+          typeof node.init.callee.name === "string" &&
+          requireFnNames.has(node.init.callee.name) &&
+          Array.isArray(node.init.arguments) &&
+          node.init.arguments.length === 1
+        ) {
+          const reqModId = staticString(node.init.arguments[0]);
+          if (reqModId) cjsAliases.set(name, reqModId);
+        } else if (
+          node.init.type === "CallExpression" ||
+          node.init.type === "ObjectExpression" ||
+          node.init.type === "ArrowFunctionExpression" ||
+          node.init.type === "FunctionExpression"
+        ) {
+          if (!localDefs.has(name)) {
+            localDefs.set(name, node.init);
+          }
+        }
+      }
+
+      if (
+        node.type === "AssignmentExpression" &&
+        node.operator === "=" &&
+        isAstNode(node.left) &&
+        node.left.type === "Identifier" &&
+        typeof node.left.name === "string" &&
+        isAstNode(node.right) &&
+        (node.right.type === "CallExpression" || node.right.type === "ObjectExpression")
+      ) {
+        const name = node.left.name;
+        const existing = localDefs.get(name);
+        if (!existing || existing.type === "SequenceExpression") {
+          localDefs.set(name, node.right);
+        } else if (
+          node.right.type === "CallExpression" &&
+          Array.isArray(node.right.arguments) &&
+          node.right.arguments.length >= 1 &&
+          staticString(node.right.arguments[0]) !== null
+        ) {
+          localDefs.set(name, node.right);
+        }
+      }
+    }
+
+    // Capture all `providedVariables: { __relay_internal__pv__...: expr }` usages.
+    if (node.type === "ObjectExpression") {
+      const pvNode = collectObjectProp(node, "providedVariables");
+      if (pvNode && pvNode.type === "ObjectExpression" && Array.isArray(pvNode.properties)) {
+        for (const prop of pvNode.properties) {
+          if (!isAstNode(prop) || prop.type !== "Property") continue;
+          const pvKey = propKeyName(prop);
+          if (pvKey && pvKey.startsWith("__relay_internal__pv__") && isAstNode(prop.value)) {
+            providedUses.push({ key: pvKey, expr: prop.value, modId: enclosingModId });
+          }
+        }
+      }
+    }
+
+    for (const val of Object.values(node)) {
+      if (Array.isArray(val)) {
+        for (const item of val) walkModuleScope(item, enclosingModId);
+      } else if (isAstNode(val)) {
+        walkModuleScope(val, enclosingModId);
+      }
+    }
+  };
+
+  walkModuleScope(ast, null);
+
+  return {
+    path,
+    ast,
+    imports,
+    exports: exportsMap,
+    localDefs,
+    cjsModules,
+    cjsAliases,
+    providedUses,
+    helperRefs: { registerFnNames, requireFnNames, defineExportsFnNames },
+  };
+}
+
+/**
+ * Extract exact AST-backed {@link ProviderBinding} descriptors for every
+ * `__relay_internal__pv__*` key referenced across a map of JS bundle chunks.
+ */
+export function extractProviderBindings(
+  chunks: ReadonlyMap<string, string>,
+): Record<string, ProviderBinding> {
+  const indices = new Map<string, ChunkProviderIndex>();
+  const helperCache = {
+    resolved: false,
+    helperExports: new Map<string, "register" | "require" | "defineExports">(),
+  };
+
+  for (const [chunkPath, src] of chunks) {
+    if (!isRelevantProviderChunk(src) && !(src.includes("Shared chunk ") && src.includes("was not registered"))) {
+      continue;
+    }
+    const idx = indexChunkForProviders(chunkPath, src, helperCache, chunks);
+    if (idx) indices.set(chunkPath, idx);
+  }
+
+  // Pass 1: locate the feature-switch provider factory function (`ps`) dynamically.
+  const factoryTargets = new Set<string>(); // `${chunkPath}::${localName}`
+  for (const idx of indices.values()) {
+    for (const [localName, def] of idx.localDefs) {
+      if (def.type !== "FunctionDeclaration" && def.type !== "FunctionExpression" && def.type !== "ArrowFunctionExpression") {
+        continue;
+      }
+      if (
+        astContainsString(def, "Relay feature-switch provider for ") ||
+        astContainsMemberProp(def, "getValueWithoutImpression")
+      ) {
+        factoryTargets.add(`${idx.path}::${localName}`);
+      }
+    }
+  }
+
+  // Propagate factory aliases across ES exports and imports.
+  const isFactoryCall = (idx: ChunkProviderIndex, callee: AstNode): boolean => {
+    if (callee.type === "Identifier" && typeof callee.name === "string") {
+      if (factoryTargets.has(`${idx.path}::${callee.name}`)) return true;
+      const imp = idx.imports.get(callee.name);
+      if (imp && imp.imported !== "*") {
+        const targetIdx = indices.get(imp.fromChunk);
+        const exportedLocal = targetIdx?.exports.get(imp.imported);
+        if (targetIdx && exportedLocal && factoryTargets.has(`${targetIdx.path}::${exportedLocal}`)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // Global index of Rolldown shared modules across all chunks.
+  const globalCjsModules = new Map<
+    string,
+    {
+      readonly chunkIdx: ChunkProviderIndex;
+      readonly localVars: Map<string, AstNode>;
+      readonly exports: Map<string, CjsExportRef>;
+    }
+  >();
+  for (const idx of indices.values()) {
+    for (const [modId, mod] of idx.cjsModules) {
+      globalCjsModules.set(modId, { chunkIdx: idx, localVars: mod.localVars, exports: mod.exports });
+    }
+  }
+
+  const resolveBindingFromExpr = (
+    idx: ChunkProviderIndex,
+    expr: AstNode,
+    localOverride: ReadonlyMap<string, AstNode> | null,
+    enclosingModId: string | null,
+    visited: Set<string>,
+  ): ProviderBinding | null => {
+    if (expr.type === "Identifier" && typeof expr.name === "string") {
+      const visitKey = `${idx.path}::${enclosingModId ?? "mod"}::${expr.name}`;
+      if (visited.has(visitKey)) return null;
+      visited.add(visitKey);
+
+      const overrideDef = localOverride?.get(expr.name);
+      if (overrideDef) {
+        const resolved = resolveBindingFromDef(idx, overrideDef, localOverride, enclosingModId, visited);
+        if (resolved) return resolved;
+      }
+
+      const localDef = idx.localDefs.get(expr.name);
+      if (localDef) {
+        const resolved = resolveBindingFromDef(idx, localDef, localOverride, enclosingModId, visited);
+        if (resolved) return resolved;
+      }
+
+      const imp = idx.imports.get(expr.name);
+      if (imp && imp.imported !== "*") {
+        const targetIdx = indices.get(imp.fromChunk);
+        if (targetIdx) {
+          const exportedLocal = targetIdx.exports.get(imp.imported) ?? imp.imported;
+          return resolveBindingFromExpr(
+            targetIdx,
+            { type: "Identifier", name: exportedLocal },
+            null,
+            null,
+            visited,
+          );
+        }
+      }
+      return null;
+    }
+
+    if (
+      expr.type === "MemberExpression" &&
+      expr.computed !== true &&
+      isAstNode(expr.object) &&
+      expr.object.type === "Identifier" &&
+      typeof expr.object.name === "string" &&
+      isAstNode(expr.property) &&
+      expr.property.type === "Identifier" &&
+      typeof expr.property.name === "string"
+    ) {
+      const modId =
+        (enclosingModId ? idx.cjsAliases.get(`${enclosingModId}::${expr.object.name}`) : undefined) ??
+        idx.cjsAliases.get(expr.object.name);
+      if (modId) {
+        const mod = globalCjsModules.get(modId);
+        const expRef = mod?.exports.get(expr.property.name);
+        if (mod && expRef) {
+          return resolveBindingFromExpr(
+            mod.chunkIdx,
+            { type: "Identifier", name: expRef.localName },
+            mod.localVars,
+            modId,
+            visited,
+          );
+        }
+      }
+    }
+
+    return resolveBindingFromDef(idx, expr, localOverride, enclosingModId, visited);
+  };
+
+  const resolveBindingFromDef = (
+    idx: ChunkProviderIndex,
+    def: AstNode,
+    localOverride: ReadonlyMap<string, AstNode> | null,
+    enclosingModId: string | null,
+    visited: Set<string>,
+  ): ProviderBinding | null => {
+    // 1. Direct factory call: ps(flagName, defaultVal?, transform?)
+    if (
+      def.type === "CallExpression" &&
+      isAstNode(def.callee) &&
+      isFactoryCall(idx, def.callee) &&
+      Array.isArray(def.arguments) &&
+      def.arguments.length >= 1
+    ) {
+      const flagName = staticString(def.arguments[0]);
+      if (!flagName) return null;
+      const defaultParsed = def.arguments.length >= 2 ? staticPrimitive(def.arguments[1]) : null;
+      const defaultValue = defaultParsed ? defaultParsed.value : false;
+
+      if (def.arguments.length >= 3 && isAstNode(def.arguments[2])) {
+        const transform = def.arguments[2];
+        if (
+          (transform.type === "ArrowFunctionExpression" || transform.type === "FunctionExpression") &&
+          Array.isArray(transform.params) &&
+          isAstNode(transform.params[0]) &&
+          transform.params[0].type === "Identifier" &&
+          typeof transform.params[0].name === "string"
+        ) {
+          const paramName = transform.params[0].name;
+          const body =
+            isAstNode(transform.body) && transform.body.type === "BlockStatement" && Array.isArray(transform.body.body)
+              ? (() => {
+                  const first = transform.body.body[0];
+                  return isAstNode(first) && first.type === "ReturnStatement" && isAstNode(first.argument)
+                    ? first.argument
+                    : null;
+                })()
+              : isAstNode(transform.body)
+                ? transform.body
+                : null;
+
+          if (body && body.type === "LogicalExpression" && body.operator === "||") {
+            const left = body.left;
+            const right = body.right;
+            const isParamLeft = isAstNode(left) && left.type === "Identifier" && left.name === paramName;
+            if (
+              isParamLeft &&
+              isAstNode(right) &&
+              right.type === "CallExpression" &&
+              isAstNode(right.callee) &&
+              right.callee.type === "MemberExpression" &&
+              isAstNode(right.callee.property) &&
+              right.callee.property.type === "Identifier" &&
+              right.callee.property.name === "get" &&
+              isAstNode(right.callee.object)
+            ) {
+              const other = resolveBindingFromExpr(
+                idx,
+                right.callee.object,
+                localOverride,
+                enclosingModId,
+                new Set(visited),
+              );
+              if (other && other.kind === "flag") {
+                return {
+                  kind: "flag_any",
+                  flags: [flagName, other.flag],
+                  defaultValue: Boolean(defaultValue) || Boolean(other.defaultValue),
+                };
+              }
+              if (other && other.kind === "flag_any") {
+                return {
+                  kind: "flag_any",
+                  flags: [flagName, ...other.flags],
+                  defaultValue: Boolean(defaultValue) || other.defaultValue,
+                };
+              }
+            }
+          }
+
+          if (body && body.type === "BinaryExpression" && isAstNode(body.left) && body.left.type === "Identifier" && body.left.name === paramName) {
+            const rhs = staticPrimitive(body.right);
+            if (rhs) {
+              if (body.operator === ">" && typeof rhs.value === "number") {
+                return { kind: "flag_gt", flag: flagName, threshold: rhs.value, defaultValue: Boolean(defaultValue) };
+              }
+              if (body.operator === ">=" && typeof rhs.value === "number") {
+                return { kind: "flag_gte", flag: flagName, threshold: rhs.value, defaultValue: Boolean(defaultValue) };
+              }
+              if (
+                (body.operator === "===" || body.operator === "==") &&
+                (typeof rhs.value === "string" || typeof rhs.value === "number" || typeof rhs.value === "boolean")
+              ) {
+                return { kind: "flag_eq", flag: flagName, expected: rhs.value, defaultValue: Boolean(defaultValue) };
+              }
+            }
+          }
+        }
+      }
+
+      return { kind: "flag", flag: flagName, defaultValue };
+    }
+
+    // 2. Object provider: `{ get() { ... } }`
+    if (def.type === "ObjectExpression") {
+      const getProp = collectObjectProp(def, "get");
+      if (getProp) {
+        if (astContainsMemberProp(getProp, "canAccessPayments")) {
+          return { kind: "viewer_can_send_money", defaultValue: false };
+        }
+        // Check direct body or single-hop local helper call (e.g. `return Fn()`)
+        if (
+          astContainsString(getProp, "auth_token") ||
+          astContainsString(getProp, "x-tfe-user-id")
+        ) {
+          return { kind: "viewer_logged_in" };
+        }
+        let nestedFn: string | null = null;
+        walkAst(getProp, (n) => {
+          if (
+            nestedFn === null &&
+            n.type === "CallExpression" &&
+            isAstNode(n.callee) &&
+            n.callee.type === "Identifier" &&
+            typeof n.callee.name === "string"
+          ) {
+            nestedFn = n.callee.name;
+          }
+        });
+        if (nestedFn) {
+          const target = idx.localDefs.get(nestedFn);
+          if (
+            target &&
+            (astContainsString(target, "auth_token") ||
+              astContainsString(target, "x-tfe-user-id"))
+          ) {
+            return { kind: "viewer_logged_in" };
+          }
+          if (target && astContainsMemberProp(target, "canAccessPayments")) {
+            return { kind: "viewer_can_send_money", defaultValue: false };
+          }
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const bindings: Record<string, ProviderBinding> = {};
+  for (const idx of indices.values()) {
+    for (const use of idx.providedUses) {
+      if (Object.prototype.hasOwnProperty.call(bindings, use.key)) continue;
+      const modLocal = use.modId ? idx.cjsModules.get(use.modId)?.localVars ?? null : null;
+      const binding = resolveBindingFromExpr(idx, use.expr, modLocal, use.modId, new Set());
+      if (binding) {
+        bindings[use.key] = binding;
+      }
+    }
+  }
+
+  return bindings;
 }
 
 /** Extract REST API endpoints (`/1.1/*`, `/2/*`, `/i/api/*`) from a JS bundle chunk. */
@@ -426,6 +1467,9 @@ export function loadCatalogFile(path: string): XApiCatalog | null {
       build: typeof parsed.build === "string" ? parsed.build : null,
       entry: typeof parsed.entry === "string" ? parsed.entry : null,
       entries: Array.isArray(parsed.entries) ? parsed.entries : undefined,
+      startupChunk: typeof parsed.startupChunk === "string" ? parsed.startupChunk : null,
+      providers:
+        parsed.providers && typeof parsed.providers === "object" ? parsed.providers : undefined,
       graphql: {
         endpoint: parsed.graphql.endpoint ?? `${X_API_ORIGIN}/graphql`,
         operations: parsed.graphql.operations,
@@ -461,7 +1505,8 @@ async function fetchWithTimeout(url: string): Promise<Response> {
 
 /**
  * Crawl X's live `x-web` bundle graph (entry -> chunks -> relative imports), extract every
- * persisted Relay operation and REST endpoint, cache chunks on disk, and persist `x-apis.json`.
+ * persisted Relay operation, REST endpoint, and AST-exact Relay provider binding, cache
+ * chunks on disk, and persist `x-apis.json`.
  */
 export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Promise<XApiCatalog> {
   const origin = options.origin ?? X_ORIGIN;
@@ -489,10 +1534,15 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       return readFileSync(localPath, "utf8");
     }
     const url = new URL(clean, assetBase).href;
-    const resp = await fetchWithTimeout(url);
-    if (!resp.ok) return null;
-    const text = await resp.text();
-    if (localPath) {
+    let text: string | null = null;
+    if (options.fetchChunk) {
+      text = await options.fetchChunk(url);
+    } else {
+      const resp = await fetchWithTimeout(url);
+      if (!resp.ok) return null;
+      text = await resp.text();
+    }
+    if (text && localPath) {
       mkdirSync(dirname(localPath), { recursive: true });
       writeFileSync(localPath, text);
     }
@@ -511,6 +1561,8 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   const seen = new Set<string>(queue);
   const operations = new Map<string, DiscoveredGraphQLOperation>();
   const restEndpoints = new Map<string, DiscoveredRestEndpoint>();
+  const providerChunks = new Map<string, string>();
+  let startupChunk: string | null = null;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
   const worker = async (): Promise<void> => {
@@ -519,6 +1571,16 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       if (!chunk) return;
       const src = await readChunk(chunk).catch(() => null);
       if (!src) continue;
+
+      if (!startupChunk && /(?:^|\/)startup-[0-9a-f]+\.js$/i.test(chunk)) {
+        startupChunk = chunk;
+      }
+      if (
+        isRelevantProviderChunk(src) ||
+        (src.includes("Shared chunk ") && src.includes("was not registered"))
+      ) {
+        providerChunks.set(chunk, src);
+      }
 
       for (const op of parseRelayOperations(src, chunk)) {
         operations.set(op.name, op);
@@ -540,12 +1602,16 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
+  const providers = extractProviderBindings(providerChunks);
+
   const catalog: XApiCatalog = {
     generatedAt: new Date().toISOString(),
     origin,
     build: null,
     entry: entryUrl,
     entries: [entryUrl],
+    startupChunk,
+    providers,
     graphql: {
       endpoint: `${X_API_ORIGIN}/graphql`,
       operations: [...operations.values()].sort((a, b) => a.name.localeCompare(b.name)),
@@ -566,6 +1632,7 @@ export class CatalogIndex {
   private readonly lowerOps = new Map<string, DiscoveredGraphQLOperation>();
   private readonly restByPath = new Map<string, DiscoveredRestEndpoint>();
   private readonly bundlesDir: string | null;
+  private cachedBindings: Record<string, ProviderBinding> | null = null;
   private readonly enrichedCache = new Map<
     string,
     { readonly variables: readonly string[]; readonly providedVariables: readonly string[] }
@@ -574,12 +1641,63 @@ export class CatalogIndex {
   constructor(catalog: XApiCatalog, options?: { readonly cacheDir?: string }) {
     this.raw = catalog;
     this.bundlesDir = options?.cacheDir ? join(resolve(options.cacheDir), "api-bundles") : null;
+    if (catalog.providers && Object.keys(catalog.providers).length > 0) {
+      this.cachedBindings = { ...catalog.providers };
+    }
     for (const op of catalog.graphql.operations) {
       this.exactOps.set(op.name, op);
       this.lowerOps.set(op.name.toLowerCase(), op);
     }
     for (const ep of catalog.rest) {
       this.restByPath.set(ep.path, ep);
+    }
+  }
+
+  /** Return AST-discovered Relay provider bindings (lazily scanning cached bundles if needed). */
+  getProviderBindings(): Readonly<Record<string, ProviderBinding>> {
+    if (this.cachedBindings) return this.cachedBindings;
+    if (!this.bundlesDir || !existsSync(this.bundlesDir)) {
+      this.cachedBindings = {};
+      return this.cachedBindings;
+    }
+    const assetsDir = join(this.bundlesDir, "assets");
+    if (!existsSync(assetsDir)) {
+      this.cachedBindings = {};
+      return this.cachedBindings;
+    }
+    const relevant = new Map<string, string>();
+    try {
+      for (const file of readdirSync(assetsDir)) {
+        if (!file.endsWith(".js")) continue;
+        const full = join(assetsDir, file);
+        const src = readFileSync(full, "utf8");
+        if (isRelevantProviderChunk(src) || (src.includes("Shared chunk ") && src.includes("was not registered"))) {
+          relevant.set(`assets/${file}`, src);
+        }
+      }
+      this.cachedBindings = extractProviderBindings(relevant);
+    } catch {
+      this.cachedBindings = {};
+    }
+    return this.cachedBindings;
+  }
+
+  /** Return the cached startup bundle source if available on disk. */
+  readStartupBundleSource(): string | null {
+    if (!this.bundlesDir) return null;
+    if (this.raw.startupChunk) {
+      const explicit = join(this.bundlesDir, this.raw.startupChunk.replace(/^\/+/, ""));
+      if (existsSync(explicit)) {
+        return readFileSync(explicit, "utf8");
+      }
+    }
+    const assetsDir = join(this.bundlesDir, "assets");
+    if (!existsSync(assetsDir)) return null;
+    try {
+      const startupFile = readdirSync(assetsDir).find((f) => /^startup-[0-9a-f]+\.js$/i.test(f));
+      return startupFile ? readFileSync(join(assetsDir, startupFile), "utf8") : null;
+    } catch {
+      return null;
     }
   }
 
@@ -645,12 +1763,14 @@ export class CatalogIndex {
     readonly build: string | null;
     readonly graphqlCount: number;
     readonly restCount: number;
+    readonly providerCount: number;
     readonly generatedAt: string;
   } {
     return {
       build: this.raw.build,
       graphqlCount: this.raw.graphql.operations.length,
       restCount: this.raw.rest.length,
+      providerCount: Object.keys(this.cachedBindings ?? this.raw.providers ?? {}).length,
       generatedAt: this.raw.generatedAt,
     };
   }

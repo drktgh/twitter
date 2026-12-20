@@ -82,14 +82,58 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
     },
 
     async getById(userId, options) {
-      const raw = await core.graphql(["intentFollowUserByRestIdQuery", "UserByRestId"], {
+      if (core.catalog.getOperation("setupProfileFlowSlotViewerProfileQuery")) {
+        const raw = await core.graphql("setupProfileFlowSlotViewerProfileQuery", {
+          variables: { restId: userId },
+          providers: options?.providers,
+        });
+        const node =
+          getPath(raw, "data", "user_result_by_rest_id", "result") ??
+          getPath(raw, "data", "user", "result");
+        return node ? parseUser(node) : null;
+      }
+
+      if (core.catalog.getOperation("UsersByRestIds")) {
+        const raw = await core.graphql("UsersByRestIds", {
+          variables: { userIds: [userId] },
+          providers: options?.providers,
+        });
+        const usersList =
+          getPath(raw, "data", "users") ?? getPath(raw, "data", "user_results_by_rest_ids");
+        if (Array.isArray(usersList) && usersList.length > 0) {
+          const first = usersList[0];
+          const node = getPath(first, "result") ?? first;
+          return node ? parseUser(node) : null;
+        }
+        return null;
+      }
+
+      const raw = await core.graphql(["UserByRestId", "intentFollowUserByRestIdQuery"], {
         variables: { userId, restId: userId },
         providers: options?.providers,
       });
       const node =
         getPath(raw, "data", "user_result_by_rest_id", "result") ??
         getPath(raw, "data", "user", "result");
-      return node ? parseUser(node) : null;
+      if (!node) return null;
+      const parsed = parseUser(node);
+      if (!parsed || (!parsed.id || !parsed.name)) {
+        const rawScreenName =
+          parsed?.username ||
+          getPath(node, "core", "screen_name") ||
+          getPath(node, "legacy", "screen_name");
+        if (typeof rawScreenName === "string" && rawScreenName.length > 0) {
+          const fullRaw = await core.graphql("UserByScreenName", {
+            variables: { screenName: rawScreenName, withIdentity: true },
+            providers: options?.providers,
+          });
+          const fullNode =
+            getPath(fullRaw, "data", "user_result_by_screen_name", "result") ??
+            getPath(fullRaw, "data", "user", "result");
+          if (fullNode) return parseUser(fullNode);
+        }
+      }
+      return parsed;
     },
 
     tweets(username, options = {}) {

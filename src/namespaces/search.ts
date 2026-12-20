@@ -1,5 +1,5 @@
-import { parseTimeline } from "../models/parsers.ts";
-import type { TimelinePage, Tweet } from "../models/types.ts";
+import { parseTimeline, parseUserTimeline } from "../models/parsers.ts";
+import type { TimelinePage, Tweet, User } from "../models/types.ts";
 import type { PageOptions } from "../types.ts";
 import type { ClientCore } from "./index.ts";
 
@@ -10,26 +10,44 @@ export interface SearchTweetsOptions extends PageOptions {
   readonly querySource?: string;
 }
 
+export type SearchUsersOptions = Omit<SearchTweetsOptions, "product">;
+
 export interface SearchNamespace {
+  /** Search tweets (`product: "Top" | "Latest" | "Media"`). Use {@link users} for `People`. */
   tweets(query: string, options?: SearchTweetsOptions): Promise<TimelinePage<Tweet>>;
+  /** Search user profiles (`product: "People"`). */
+  users(query: string, options?: SearchUsersOptions): Promise<TimelinePage<User>>;
   typeahead(query: string, options?: { readonly resultType?: string }): Promise<unknown>;
 }
 
 export function createSearchNamespace(core: ClientCore): SearchNamespace {
+  const runSearch = (
+    query: string,
+    product: SearchProduct,
+    options: SearchUsersOptions = {},
+  ): Promise<unknown> =>
+    core.graphql(["SearchByRawQuery", "SearchTimeline"], {
+      variables: {
+        rawQuery: query,
+        product,
+        querySource: options.querySource ?? "typed_query",
+        withMediaGridTweet: product === "Media",
+        count: options.count ?? 20,
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+        ...options.variables,
+      },
+      providers: options.providers,
+    });
+
   return {
     async tweets(query, options = {}) {
-      const raw = await core.graphql(["SearchByRawQuery", "SearchTimeline"], {
-        variables: {
-          rawQuery: query,
-          product: options.product ?? "Top",
-          querySource: options.querySource ?? "typed_query",
-          count: options.count ?? 20,
-          ...(options.cursor ? { cursor: options.cursor } : {}),
-          ...options.variables,
-        },
-        providers: options.providers,
-      });
+      const raw = await runSearch(query, options.product ?? "Top", options);
       return parseTimeline(raw);
+    },
+
+    async users(query, options = {}) {
+      const raw = await runSearch(query, "People", options);
+      return parseUserTimeline(raw);
     },
 
     typeahead(query, options = {}) {

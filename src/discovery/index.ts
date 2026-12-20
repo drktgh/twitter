@@ -3,6 +3,8 @@ export {
   discoverCatalog,
   discoverEntryUrl,
   extractChunkRefs,
+  extractOperationArgsFromSource,
+  extractProviderBindings,
   loadCatalogFile,
   parseRelayOperations,
   parseRestEndpoints,
@@ -32,5 +34,6 @@ export {
 export {
   normalizeFlagKey,
   resolveProvidedVariables,
+  type ProviderBinding,
   type ResolveProvidersContext,
 } from "./providers.ts";

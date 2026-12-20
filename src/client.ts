@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { StorageState } from "@drktgh/virtual";
+import type { DiagnoseReport, StorageState } from "@drktgh/virtual";
 import {
   CatalogIndex,
   discoverCatalog,
@@ -7,18 +7,23 @@ import {
   type XApiCatalog,
 } from "./discovery/catalog.ts";
 import {
+  extractFeatureSwitchDefaults,
   flattenFeatureFlags,
   loadFeatureFlagsFile,
   mergeFeatureFlags,
   saveFeatureFlagsFile,
   type FeatureFlagsSnapshot,
+  type FeatureValue,
 } from "./discovery/feature-flags.ts";
 import { resolveProvidedVariables } from "./discovery/providers.ts";
 import {
   TwitterApiError,
   TwitterAuthError,
   TwitterCatalogError,
+  TwitterRateLimitError,
+  parseRateLimitHeaders,
   type GraphQLErrorEntry,
+  type RateLimitInfo,
 } from "./errors.ts";
 import { createAccountNamespace, type AccountNamespace } from "./namespaces/account.ts";
 import { createBookmarksNamespace, type BookmarksNamespace } from "./namespaces/bookmarks.ts";
@@ -36,12 +41,13 @@ import { createTweetsNamespace, type TweetsNamespace } from "./namespaces/tweets
 import { createUsersNamespace, type UsersNamespace } from "./namespaces/users.ts";
 import { loginWithCastleJetfuel } from "./runtime/castle.ts";
 import { VirtualRuntime } from "./runtime/session.ts";
-import { VirtualTwitterTransport } from "./runtime/transport.ts";
+import { VirtualTwitterTransport, mergeHeaders } from "./runtime/transport.ts";
 import type {
   GraphQLCallOptions,
   LoginCredentials,
   LoginResult,
   RestCallOptions,
+  TransportResponse,
   TwitterClientOptions,
   TwitterTransport,
 } from "./types.ts";
@@ -49,6 +55,9 @@ import type {
 const DEFAULT_API_ORIGIN = "https://api.x.com";
 const DEFAULT_CACHE_DIR = ".cache";
 const DEFAULT_CATALOG_TTL_MS = 86_400_000;
+const DEFAULT_REFRESH_COOLDOWN_MS = 60_000;
+const DEFAULT_MAX_RATE_LIMIT_RETRIES = 2;
+const DEFAULT_MAX_RATE_LIMIT_WAIT_MS = 15_000;
 
 function stripUndefined(obj: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -85,11 +94,28 @@ function buildUrlWithQuery(
   return parsed.toString();
 }
 
+function computeRateLimitWaitMs(
+  rateLimit: RateLimitInfo,
+  attempt: number,
+  maxWaitMs: number,
+): number {
+  let waitMs: number;
+  if (rateLimit.retryAfterMs !== null) {
+    waitMs = rateLimit.retryAfterMs;
+  } else if (rateLimit.resetAt !== null) {
+    waitMs = Math.max(250, rateLimit.resetAt * 1000 - Date.now());
+  } else {
+    waitMs = Math.min(maxWaitMs, 1_000 * 2 ** attempt);
+  }
+  return Math.min(Math.max(0, waitMs), maxWaitMs);
+}
+
 /**
  * Dynamic Twitter/X API client powered by `@drktgh/virtual`.
  *
  * Discovers live Relay GraphQL operation IDs, REST endpoints, Bearer tokens, feature flags,
- * and `x-client-transaction-id` signers dynamically rather than hardcoding static bundle hashes.
+ * AST-exact provider bindings, and `x-client-transaction-id` signers dynamically rather than
+ * hardcoding static bundle hashes.
  */
 export class TwitterClient implements AsyncDisposable {
   private readonly options: TwitterClientOptions;
@@ -101,6 +127,7 @@ export class TwitterClient implements AsyncDisposable {
   private catalogIndex: CatalogIndex | null = null;
   private flatFlags: Record<string, unknown> = {};
   private flagsSnapshot: FeatureFlagsSnapshot | null = null;
+  private lastCatalogRefreshMs = 0;
 
   readonly tweets: TweetsNamespace;
   readonly users: UsersNamespace;
@@ -113,7 +140,7 @@ export class TwitterClient implements AsyncDisposable {
   readonly media: MediaNamespace;
   readonly trends: TrendsNamespace;
 
-  constructor(options: TwitterClientOptions = {}) {
+  constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
     this.cacheDir = resolve(options.cacheDir ?? DEFAULT_CACHE_DIR);
     this.catalogPath = resolve(options.catalogPath ?? `${this.cacheDir}/x-apis.json`);
@@ -121,7 +148,10 @@ export class TwitterClient implements AsyncDisposable {
       options.featureFlagsPath ?? `${this.cacheDir}/x-feature-flags.json`,
     );
 
-    if (options.transport) {
+    if (prebuiltRuntime) {
+      this.runtime = prebuiltRuntime;
+      this.transport = new VirtualTwitterTransport(prebuiltRuntime);
+    } else if (options.transport) {
       this.runtime = null;
       this.transport = options.transport;
     } else {
@@ -133,6 +163,14 @@ export class TwitterClient implements AsyncDisposable {
         cacheDir: this.cacheDir,
         ...(options.bridgeBinaryPath ? { bridgeBinaryPath: options.bridgeBinaryPath } : {}),
         ...(options.proxyUrl ? { proxyUrl: options.proxyUrl } : {}),
+        ...(options.network ? { network: options.network } : {}),
+        ...(options.profileOverrides ? { profileOverrides: options.profileOverrides } : {}),
+        ...(options.limits ? { limits: options.limits } : {}),
+        ...(options.replayHar ? { replayHar: options.replayHar } : {}),
+        ...(options.blockHeavyAssets !== undefined
+          ? { blockHeavyAssets: options.blockHeavyAssets }
+          : {}),
+        ...(options.networkRules ? { networkRules: options.networkRules } : {}),
         locale,
         timezone,
         timeoutMs: options.timeoutMs ?? 30_000,
@@ -222,12 +260,14 @@ export class TwitterClient implements AsyncDisposable {
    */
   async ensureCatalog(): Promise<CatalogIndex> {
     if (this.catalogIndex && !this.options.autoRefreshCatalog) {
+      this.ensureStartupDefaultsLoaded(this.catalogIndex);
       return this.catalogIndex;
     }
     const maxAgeMs = this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
     if (this.catalogIndex) {
       const age = Date.now() - Date.parse(this.catalogIndex.raw.generatedAt);
       if (Number.isFinite(age) && age <= maxAgeMs) {
+        this.ensureStartupDefaultsLoaded(this.catalogIndex);
         return this.catalogIndex;
       }
     }
@@ -238,6 +278,7 @@ export class TwitterClient implements AsyncDisposable {
   async refreshCatalog(options?: { readonly force?: boolean }): Promise<CatalogIndex> {
     const force = options?.force ?? true;
     const runtime = this.runtime;
+    const timeoutMs = this.options.timeoutMs ?? 30_000;
     const discovered: XApiCatalog = await discoverCatalog({
       cacheDir: this.cacheDir,
       catalogPath: this.catalogPath,
@@ -245,21 +286,20 @@ export class TwitterClient implements AsyncDisposable {
       maxAgeMs: this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS,
       ...(runtime
         ? {
-            fetchHtml: async (url: string) => {
-              const { session } = await runtime.ensureBooted();
-              return session.evalAsync<string>(
-                `async (u) => {
-                  const r = await fetch(u, { credentials: "include" });
-                  return r.text();
-                }`,
-                [url],
-                { maxWaitMs: 30_000 },
-              );
+            fetchHtml: (url: string) => runtime.fetchText(url, timeoutMs),
+            fetchChunk: async (url: string) => {
+              try {
+                return await runtime.fetchText(url, timeoutMs);
+              } catch {
+                return null;
+              }
             },
           }
         : {}),
     });
+    this.lastCatalogRefreshMs = Date.now();
     this.catalogIndex = new CatalogIndex(discovered, { cacheDir: this.cacheDir });
+    this.ensureStartupDefaultsLoaded(this.catalogIndex);
     return this.catalogIndex;
   }
 
@@ -280,7 +320,7 @@ export class TwitterClient implements AsyncDisposable {
           defaults: Object.fromEntries(
             Object.entries(this.flagsSnapshot.flags)
               .filter(([, e]) => e.default !== undefined)
-              .map(([k, e]) => [k, e.default as never]),
+              .map(([k, e]) => [k, e.default as FeatureValue]),
           ),
         }
       : { keys: Object.keys(runtimeFlags), defaults: {} };
@@ -312,6 +352,7 @@ export class TwitterClient implements AsyncDisposable {
       await this.runtime.ensureBooted();
       await this.runtime.ensureGuestToken();
       await this.ensureCatalog();
+      await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: true,
         mode: "guest",
@@ -326,6 +367,7 @@ export class TwitterClient implements AsyncDisposable {
       await this.runtime.applyStorageState(state);
       await this.runtime.ensureCsrfToken();
       await this.ensureCatalog();
+      await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
         mode: "cookie",
@@ -342,6 +384,7 @@ export class TwitterClient implements AsyncDisposable {
         await this.runtime.ensureCsrfToken();
       }
       await this.ensureCatalog();
+      await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
         mode: "session",
@@ -357,6 +400,7 @@ export class TwitterClient implements AsyncDisposable {
         await this.runtime.ensureCsrfToken();
       }
       await this.ensureCatalog();
+      await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
         mode: "storage",
@@ -381,6 +425,7 @@ export class TwitterClient implements AsyncDisposable {
       throw new TwitterAuthError(result.error ?? "Castle + Jetfuel login failed");
     }
     await this.ensureCatalog();
+    await this.refreshFeatureFlags().catch(() => null);
     return {
       ok: true,
       mode: "credentials",
@@ -392,23 +437,38 @@ export class TwitterClient implements AsyncDisposable {
 
   /**
    * Call any discovered X Relay GraphQL operation by name (or fallback aliases).
-   * Automatically resolves `queryId`, HTTP method, and `__relay_internal__pv__*` providers.
+   * Automatically resolves `queryId`, HTTP method, `metadata.headers`, `asLoggedInAccount`,
+   * and AST-exact `__relay_internal__pv__*` providers.
    */
   async graphql(
     operationNameOrAliases: string | readonly string[],
     options: GraphQLCallOptions = {},
   ): Promise<unknown> {
-    const attempt = async (allowRetry: boolean): Promise<unknown> => {
+    const maxRateRetries = this.options.retryOnRateLimit
+      ? Math.max(0, this.options.maxRateLimitRetries ?? DEFAULT_MAX_RATE_LIMIT_RETRIES)
+      : 0;
+    const maxWaitMs = this.options.maxRateLimitWaitMs ?? DEFAULT_MAX_RATE_LIMIT_WAIT_MS;
+    const cooldownMs = this.options.catalogRefreshCooldownMs ?? DEFAULT_REFRESH_COOLDOWN_MS;
+
+    const attempt = async (allowStaleRetry: boolean, rateAttempt: number): Promise<unknown> => {
       const index = await this.ensureCatalog();
       const op = index.requireOperation(operationNameOrAliases);
+      const isNonPersisted = !op.id && Boolean(op.text);
       const method =
         options.method ??
-        (op.request.method === "POST" || op.kind === "mutation" ? "POST" : "GET");
+        (op.request.method === "POST" ||
+        op.kind === "mutation" ||
+        op.metadata.forcePost ||
+        op.metadata.getSendVariables ||
+        isNonPersisted
+          ? "POST"
+          : "GET");
 
       const providerKeys = op.providedVariables ?? [];
       const resolvedProviders = resolveProvidedVariables(providerKeys, {
         isLoggedIn: this.isAuthenticated,
         flags: this.flatFlags,
+        bindings: index.getProviderBindings(),
         overrides: options.providers,
       });
 
@@ -417,10 +477,27 @@ export class TwitterClient implements AsyncDisposable {
         ...options.variables,
       });
 
-      const baseUrl = op.url || `${DEFAULT_API_ORIGIN}/graphql/${op.id}/${op.name}`;
+      const endpointOverride = options.graphqlEndpoint ?? this.options.graphqlEndpoint;
+      const baseEndpoint = (endpointOverride ?? index.raw.graphql.endpoint ?? `${DEFAULT_API_ORIGIN}/graphql`).replace(
+        /\/+$/,
+        "",
+      );
+      const baseUrl =
+        endpointOverride || !op.url
+          ? op.id
+            ? `${baseEndpoint}/${op.id}/${op.name}`
+            : baseEndpoint
+          : op.url;
+
       let url = baseUrl;
       let body: string | null = null;
-      const headers: Record<string, string> = { ...options.headers };
+      const headers = mergeHeaders(op.metadata.headers, options.headers);
+
+      // In X's fetcher, `asLoggedInAccount: true` suppresses delegation headers rather than gating auth.
+      if (op.metadata.asLoggedInAccount) {
+        delete headers["x-act-as-user-id"];
+        delete headers["x-contributor-version"];
+      }
 
       if (method === "GET") {
         const query: Record<string, string> = {
@@ -429,14 +506,27 @@ export class TwitterClient implements AsyncDisposable {
         if (options.features) {
           query.features = JSON.stringify(options.features);
         }
+        if (options.fieldToggles) {
+          query.fieldToggles = JSON.stringify(options.fieldToggles);
+        }
         url = buildUrlWithQuery(baseUrl, query);
       } else {
         headers["content-type"] = "application/json";
-        body = JSON.stringify({
-          queryId: op.id,
-          variables: mergedVariables,
-          ...(options.features ? { features: options.features } : {}),
-        });
+        body = JSON.stringify(
+          isNonPersisted
+            ? {
+                query: op.text,
+                variables: mergedVariables,
+                ...(options.features ? { features: options.features } : {}),
+                ...(options.fieldToggles ? { fieldToggles: options.fieldToggles } : {}),
+              }
+            : {
+                queryId: op.id,
+                variables: mergedVariables,
+                ...(options.features ? { features: options.features } : {}),
+                ...(options.fieldToggles ? { fieldToggles: options.fieldToggles } : {}),
+              },
+        );
       }
 
       const resp = await this.transport.request({
@@ -444,10 +534,13 @@ export class TwitterClient implements AsyncDisposable {
         url,
         headers,
         body,
-        requireAuth: options.requireAuth ?? op.metadata.asLoggedInAccount,
+        requireAuth: options.requireAuth,
+        keepalive: options.keepalive ?? op.metadata.keepalive,
+        timeoutMs: options.timeoutMs,
         signTransactionId: true,
       });
 
+      const rateLimit = this.notifyResponse(method, resp);
       const gqlErrors = parseGraphQLErrors(resp.json);
       const hasData = Boolean(
         resp.json &&
@@ -455,6 +548,25 @@ export class TwitterClient implements AsyncDisposable {
           (resp.json as { readonly data?: unknown }).data !== undefined &&
           (resp.json as { readonly data?: unknown }).data !== null,
       );
+
+      if (resp.status === 429) {
+        if (rateAttempt < maxRateRetries) {
+          await new Promise((res) =>
+            setTimeout(res, computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs)),
+          );
+          return attempt(allowStaleRetry, rateAttempt + 1);
+        }
+        throw new TwitterRateLimitError(
+          gqlErrors[0]?.message ?? `GraphQL ${op.name} rate limited (HTTP 429)`,
+          {
+            status: resp.status,
+            url: resp.url,
+            errors: gqlErrors,
+            body: resp.json ?? resp.text,
+            rateLimit,
+          },
+        );
+      }
 
       if (!resp.ok || (!hasData && gqlErrors.length > 0)) {
         const message =
@@ -464,10 +576,18 @@ export class TwitterClient implements AsyncDisposable {
           url: resp.url,
           errors: gqlErrors,
           body: resp.json ?? resp.text,
+          rateLimit,
         });
-        if (allowRetry && options.retryOnStale !== false && this.runtime && err.isLikelyStaleOperation) {
+        const cooldownElapsed = Date.now() - this.lastCatalogRefreshMs >= cooldownMs;
+        if (
+          allowStaleRetry &&
+          cooldownElapsed &&
+          options.retryOnStale !== false &&
+          this.runtime &&
+          err.isLikelyStaleOperation
+        ) {
           await this.refreshCatalog({ force: true });
-          return attempt(false);
+          return attempt(false, rateAttempt);
         }
         throw err;
       }
@@ -475,18 +595,20 @@ export class TwitterClient implements AsyncDisposable {
       return options.raw ? resp : (resp.json ?? resp.text);
     };
 
-    return attempt(Boolean(this.runtime));
+    return attempt(Boolean(this.runtime), 0);
   }
 
   /** Execute any REST request (`/1.1/*`, `/2/*`, `/i/api/*`, or custom `host`). */
   async rest(path: string, options: RestCallOptions = {}): Promise<unknown> {
     const method = options.method ?? "GET";
     const host = options.host ?? DEFAULT_API_ORIGIN;
-    const baseUrl = path.startsWith("http") ? path : `${host}${path.startsWith("/") ? "" : "/"}${path}`;
+    const baseUrl = path.startsWith("http")
+      ? path
+      : `${host}${path.startsWith("/") ? "" : "/"}${path}`;
     const url = buildUrlWithQuery(baseUrl, options.query);
-    const headers: Record<string, string> = { ...options.headers };
+    const headers = mergeHeaders({}, options.headers);
 
-    let body: string | null = null;
+    let body: string | Uint8Array | null = null;
     let formFields: Record<string, string> | undefined;
 
     if (options.contentType === "form" && options.body && typeof options.body === "object") {
@@ -494,32 +616,102 @@ export class TwitterClient implements AsyncDisposable {
       for (const [k, v] of Object.entries(options.body as Record<string, unknown>)) {
         if (v !== undefined && v !== null) formFields[k] = String(v);
       }
-    } else if (options.contentType === "json" || (options.body !== undefined && options.contentType !== "multipart")) {
+    } else if (options.body instanceof Uint8Array) {
+      body = options.body;
+    } else if (
+      options.contentType === "json" ||
+      (options.body !== undefined && options.contentType !== "multipart")
+    ) {
       if (!headers["content-type"]) headers["content-type"] = "application/json";
       body = typeof options.body === "string" ? options.body : JSON.stringify(options.body);
     }
 
-    const resp = await this.transport.request({
-      method,
-      url,
-      headers,
-      body,
-      ...(formFields ? { formFields } : {}),
-      ...(options.multipart ? { multipart: options.multipart } : {}),
-      signTransactionId: options.signTransactionId ?? true,
-      requireAuth: options.requireAuth,
-    });
+    const maxRateRetries = this.options.retryOnRateLimit
+      ? Math.max(0, this.options.maxRateLimitRetries ?? DEFAULT_MAX_RATE_LIMIT_RETRIES)
+      : 0;
+    const maxWaitMs = this.options.maxRateLimitWaitMs ?? DEFAULT_MAX_RATE_LIMIT_WAIT_MS;
 
-    if (!resp.ok) {
-      throw new TwitterApiError(`REST ${method} ${path} failed with HTTP ${resp.status}`, {
-        status: resp.status,
-        url: resp.url,
-        errors: parseGraphQLErrors(resp.json),
-        body: resp.json ?? resp.text,
+    const execute = async (rateAttempt: number): Promise<unknown> => {
+      const resp = await this.transport.request({
+        method,
+        url,
+        headers,
+        body,
+        ...(formFields ? { formFields } : {}),
+        ...(options.multipart ? { multipart: options.multipart } : {}),
+        signTransactionId: options.signTransactionId ?? true,
+        requireAuth: options.requireAuth,
+        keepalive: options.keepalive,
+        timeoutMs: options.timeoutMs,
       });
-    }
 
-    return resp.json ?? resp.text;
+      const rateLimit = this.notifyResponse(method, resp);
+
+      if (resp.status === 429) {
+        if (rateAttempt < maxRateRetries) {
+          await new Promise((res) =>
+            setTimeout(res, computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs)),
+          );
+          return execute(rateAttempt + 1);
+        }
+        throw new TwitterRateLimitError(`REST ${method} ${path} rate limited (HTTP 429)`, {
+          status: resp.status,
+          url: resp.url,
+          errors: parseGraphQLErrors(resp.json),
+          body: resp.json ?? resp.text,
+          rateLimit,
+        });
+      }
+
+      if (!resp.ok) {
+        throw new TwitterApiError(`REST ${method} ${path} failed with HTTP ${resp.status}`, {
+          status: resp.status,
+          url: resp.url,
+          errors: parseGraphQLErrors(resp.json),
+          body: resp.json ?? resp.text,
+          rateLimit,
+        });
+      }
+
+      return options.raw ? resp : (resp.json ?? resp.text);
+    };
+
+    return execute(0);
+  }
+
+  /** Return underlying `@drktgh/virtual` session diagnostics. */
+  async diagnose(): Promise<DiagnoseReport> {
+    if (!this.runtime) {
+      throw new TwitterAuthError("Configured transport does not support session diagnostics");
+    }
+    return this.runtime.diagnose();
+  }
+
+  /** Export recorded network traffic as a HAR 1.2 JSON string. */
+  async exportHar(): Promise<string> {
+    if (!this.runtime) {
+      throw new TwitterAuthError("Configured transport does not support HAR export");
+    }
+    return this.runtime.exportHar();
+  }
+
+  /** Fork this warm client session into an independent {@link TwitterClient}. */
+  async fork(): Promise<TwitterClient> {
+    if (!this.runtime) {
+      throw new TwitterAuthError("Configured transport does not support session forking");
+    }
+    const forkedRuntime = await this.runtime.fork();
+    const child = new TwitterClient(
+      {
+        ...this.options,
+        ...(this.catalogIndex ? { catalog: this.catalogIndex.raw } : {}),
+        featureFlags: this.flatFlags,
+      },
+      forkedRuntime,
+    );
+    child.flagsSnapshot = this.flagsSnapshot;
+    child.lastCatalogRefreshMs = this.lastCatalogRefreshMs;
+    return child;
   }
 
   /** Export session cookies and storage state for reuse across runs. */
@@ -547,6 +739,38 @@ export class TwitterClient implements AsyncDisposable {
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.close();
+  }
+
+  private ensureStartupDefaultsLoaded(index: CatalogIndex): void {
+    const hasDefaults = this.flagsSnapshot && this.flagsSnapshot.summary.default > 0;
+    if (hasDefaults || this.options.featureFlags) return;
+    const startupSrc = index.readStartupBundleSource();
+    if (!startupSrc) return;
+    const defaults = extractFeatureSwitchDefaults(startupSrc);
+    if (Object.keys(defaults.defaults).length === 0) return;
+    const merged = mergeFeatureFlags({
+      bundleUrl: this.flagsSnapshot?.bundleUrl ?? index.raw.startupChunk ?? null,
+      settingsVersion: this.flagsSnapshot?.settingsVersion ?? null,
+      defaults,
+      runtimeFlags: this.flatFlags,
+    });
+    this.flagsSnapshot = merged;
+    this.flatFlags = flattenFeatureFlags(merged);
+  }
+
+  private notifyResponse(method: string, resp: TransportResponse): RateLimitInfo {
+    const rateLimit = resp.rateLimit ?? parseRateLimitHeaders(resp.headers);
+    if (this.options.onResponse) {
+      this.options.onResponse({
+        method,
+        url: resp.url,
+        status: resp.status,
+        ok: resp.ok,
+        headers: resp.headers,
+        rateLimit,
+      });
+    }
+    return rateLimit;
   }
 
   private requireCatalog(): CatalogIndex {

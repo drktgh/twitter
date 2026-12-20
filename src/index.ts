@@ -5,7 +5,10 @@ export {
   TwitterAuthError,
   TwitterCatalogError,
   TwitterError,
+  TwitterRateLimitError,
+  parseRateLimitHeaders,
   type GraphQLErrorEntry,
+  type RateLimitInfo,
 } from "./errors.ts";
 
 export {
@@ -14,6 +17,8 @@ export {
   discoverEntryUrl,
   extractChunkRefs,
   extractFeatureSwitchDefaults,
+  extractOperationArgsFromSource,
+  extractProviderBindings,
   flattenFeatureFlags,
   loadCatalogFile,
   loadFeatureFlagsFile,
@@ -33,6 +38,7 @@ export {
   type FeatureSwitchDefaults,
   type FeatureValue,
   type OperationMetadata,
+  type ProviderBinding,
   type RequestHeaderTemplate,
   type RequestTemplate,
   type ResolveProvidersContext,
@@ -77,7 +83,12 @@ export type {
   NotificationTimelineType,
   NotificationsNamespace,
 } from "./namespaces/notifications.ts";
-export type { SearchNamespace, SearchProduct, SearchTweetsOptions } from "./namespaces/search.ts";
+export type {
+  SearchNamespace,
+  SearchProduct,
+  SearchTweetsOptions,
+  SearchUsersOptions,
+} from "./namespaces/search.ts";
 export type { HomeTimelineOptions, TimelinesNamespace } from "./namespaces/timelines.ts";
 export type { TrendsNamespace } from "./namespaces/trends.ts";
 export type {
@@ -90,10 +101,14 @@ export type { UsersNamespace } from "./namespaces/users.ts";
 export {
   VirtualRuntime,
   VirtualTwitterTransport,
+  bytesToBase64,
   createTxIdGenerator,
   discoverCastleAndAuth,
   discoverTxIdModuleUrl,
   loginWithCastleJetfuel,
+  mergeHeaders,
+  normalizeClientLanguage,
+  resolveDefaultBridgeBinary,
   type CastleDiscovery,
   type CastleLoginResult,
   type TxIdGenerator,
@@ -106,6 +121,7 @@ export type {
   LoginResult,
   MediaUploadOptions,
   PageOptions,
+  ResponseHookInfo,
   RestCallOptions,
   TransportMultipartField,
   TransportRequest,

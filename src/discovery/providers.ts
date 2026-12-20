@@ -1,8 +1,9 @@
 /**
  * Dynamic resolver for Relay `providedVariables` (`__relay_internal__pv__*`).
  *
- * No static table of feature flags or provider IDs is hardcoded: keys are normalized
- * structurally and matched against live runtime/bundle feature switches.
+ * Uses AST-discovered {@link ProviderBinding} descriptors extracted from live `x-web`
+ * bundles whenever available, falling back to structural key matching only when a
+ * catalog lacks AST bindings (e.g. partial fixtures or unit tests).
  */
 
 const PROVIDER_PREFIX = "__relay_internal__pv__";
@@ -21,6 +22,32 @@ const FEATURE_PREFIXES = [
   "tweetwithvisibilityresults",
   "grok",
 ] as const;
+
+/** AST-discovered binding describing how a Relay `providedVariable` is computed at runtime. */
+export type ProviderBinding =
+  | { readonly kind: "flag"; readonly flag: string; readonly defaultValue: unknown }
+  | { readonly kind: "flag_any"; readonly flags: readonly string[]; readonly defaultValue: boolean }
+  | {
+      readonly kind: "flag_gt";
+      readonly flag: string;
+      readonly threshold: number;
+      readonly defaultValue: boolean;
+    }
+  | {
+      readonly kind: "flag_gte";
+      readonly flag: string;
+      readonly threshold: number;
+      readonly defaultValue: boolean;
+    }
+  | {
+      readonly kind: "flag_eq";
+      readonly flag: string;
+      readonly expected: string | number | boolean;
+      readonly defaultValue: boolean;
+    }
+  | { readonly kind: "viewer_logged_in" }
+  | { readonly kind: "viewer_can_send_money"; readonly defaultValue: boolean }
+  | { readonly kind: "const"; readonly value: unknown };
 
 /** Normalize a feature-flag or provider name for structural matching. */
 export function normalizeFlagKey(key: string): string {
@@ -46,15 +73,75 @@ function unwrapFlagValue(entry: unknown): unknown {
   return entry;
 }
 
+function matchesDefaultType(candidate: unknown, defaultValue: unknown): boolean {
+  if (Array.isArray(defaultValue)) return Array.isArray(candidate);
+  return typeof candidate === typeof defaultValue;
+}
+
+function lookupRawFlag(flags: Readonly<Record<string, unknown>>, flagName: string): unknown {
+  if (!Object.prototype.hasOwnProperty.call(flags, flagName)) return undefined;
+  return unwrapFlagValue(flags[flagName]);
+}
+
+function evaluateBinding(
+  binding: ProviderBinding,
+  ctx: ResolveProvidersContext,
+): unknown {
+  switch (binding.kind) {
+    case "viewer_logged_in":
+      return ctx.isLoggedIn;
+    case "viewer_can_send_money":
+      return ctx.canSendMoney ?? binding.defaultValue;
+    case "const":
+      return binding.value;
+    case "flag": {
+      const raw = lookupRawFlag(ctx.flags, binding.flag);
+      if (raw !== undefined && matchesDefaultType(raw, binding.defaultValue)) {
+        return raw;
+      }
+      return binding.defaultValue;
+    }
+    case "flag_any": {
+      let anySeen = false;
+      for (const flag of binding.flags) {
+        const raw = lookupRawFlag(ctx.flags, flag);
+        if (raw !== undefined) {
+          anySeen = true;
+          if (Boolean(raw)) return true;
+        }
+      }
+      return anySeen ? false : binding.defaultValue;
+    }
+    case "flag_gt": {
+      const raw = lookupRawFlag(ctx.flags, binding.flag);
+      if (typeof raw === "number") return raw > binding.threshold;
+      return binding.defaultValue;
+    }
+    case "flag_gte": {
+      const raw = lookupRawFlag(ctx.flags, binding.flag);
+      if (typeof raw === "number") return raw >= binding.threshold;
+      return binding.defaultValue;
+    }
+    case "flag_eq": {
+      const raw = lookupRawFlag(ctx.flags, binding.flag);
+      if (raw !== undefined) return raw === binding.expected;
+      return binding.defaultValue;
+    }
+  }
+}
+
 export interface ResolveProvidersContext {
   readonly isLoggedIn: boolean;
   readonly flags: Readonly<Record<string, unknown>>;
+  readonly bindings?: Readonly<Record<string, ProviderBinding>>;
+  readonly canSendMoney?: boolean;
   readonly overrides?: Readonly<Record<string, unknown>>;
 }
 
 /**
  * Resolve every `__relay_internal__pv__*` key required by a discovered Relay operation
- * using live authentication state, discovered feature flags, and caller overrides.
+ * using caller overrides, AST-discovered provider bindings, live feature flags, and
+ * structural fallback matching.
  */
 export function resolveProvidedVariables(
   providerKeys: readonly string[],
@@ -63,20 +150,37 @@ export function resolveProvidedVariables(
   const result: Record<string, unknown> = {};
   if (providerKeys.length === 0 && !ctx.overrides) return result;
 
-  const normalizedFlags = new Map<string, unknown>();
-  const suffixEntries: Array<{ readonly key: string; readonly value: unknown }> = [];
+  let normalizedFlags: Map<string, unknown> | null = null;
+  let suffixEntries: Array<{ readonly key: string; readonly value: unknown }> | null = null;
 
-  for (const [rawKey, rawVal] of Object.entries(ctx.flags)) {
-    const val = unwrapFlagValue(rawVal);
-    if (val === undefined || val === null) continue;
-    const norm = normalizeFlagKey(rawKey);
-    normalizedFlags.set(norm, val);
-    suffixEntries.push({ key: norm, value: val });
-  }
+  const ensureNormalizedFlags = (): {
+    readonly map: Map<string, unknown>;
+    readonly suffixes: Array<{ readonly key: string; readonly value: unknown }>;
+  } => {
+    if (normalizedFlags && suffixEntries) {
+      return { map: normalizedFlags, suffixes: suffixEntries };
+    }
+    normalizedFlags = new Map<string, unknown>();
+    suffixEntries = [];
+    for (const [rawKey, rawVal] of Object.entries(ctx.flags)) {
+      const val = unwrapFlagValue(rawVal);
+      if (val === undefined || val === null) continue;
+      const norm = normalizeFlagKey(rawKey);
+      normalizedFlags.set(norm, val);
+      suffixEntries.push({ key: norm, value: val });
+    }
+    return { map: normalizedFlags, suffixes: suffixEntries };
+  };
 
   for (const providerKey of providerKeys) {
     if (ctx.overrides && Object.prototype.hasOwnProperty.call(ctx.overrides, providerKey)) {
       result[providerKey] = ctx.overrides[providerKey];
+      continue;
+    }
+
+    const binding = ctx.bindings?.[providerKey];
+    if (binding) {
+      result[providerKey] = evaluateBinding(binding, ctx);
       continue;
     }
 
@@ -86,7 +190,8 @@ export function resolveProvidedVariables(
       continue;
     }
 
-    const exact = normalizedFlags.get(stripped);
+    const { map, suffixes } = ensureNormalizedFlags();
+    const exact = map.get(stripped);
     if (exact !== undefined) {
       result[providerKey] = exact;
       continue;
@@ -96,7 +201,7 @@ export function resolveProvidedVariables(
     for (const prefix of FEATURE_PREFIXES) {
       if (stripped.startsWith(prefix)) {
         const tail = stripped.slice(prefix.length);
-        const direct = normalizedFlags.get(tail);
+        const direct = map.get(tail);
         if (direct !== undefined) {
           matched = direct;
           break;
@@ -106,7 +211,7 @@ export function resolveProvidedVariables(
 
     if (matched === undefined && stripped.length >= 12) {
       let bestLen = 0;
-      for (const entry of suffixEntries) {
+      for (const entry of suffixes) {
         if (
           entry.key.length >= 10 &&
           (stripped.endsWith(entry.key) || entry.key.endsWith(stripped)) &&
@@ -118,7 +223,6 @@ export function resolveProvidedVariables(
       }
     }
 
-    // Default unresolved Relay feature-flag providers safely to `false`.
     result[providerKey] = matched !== undefined ? matched : false;
   }
 

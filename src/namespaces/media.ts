@@ -5,6 +5,9 @@ import { getPath, type ClientCore } from "./index.ts";
 
 const UPLOAD_HOST = "https://upload.x.com";
 const DEFAULT_CHUNK_SIZE = 2 * 1024 * 1024;
+const DEFAULT_VIDEO_CHUNK_SIZE = 5 * 1024 * 1024;
+const DEFAULT_MAX_RETRIES = 2;
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 export interface MediaNamespace {
   upload(data: Uint8Array | ArrayBuffer, options: MediaUploadOptions): Promise<MediaUploadResult>;
@@ -13,29 +16,85 @@ export interface MediaNamespace {
 
 function inferCategory(mimeType: string): NonNullable<MediaUploadOptions["category"]> {
   if (mimeType === "image/gif") return "tweet_gif";
-  if (mimeType.startsWith("video/")) return "tweet_video";
+  if (mimeType.startsWith("video/")) return "amplify_video";
   return "tweet_image";
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  throw new Error(typeof reason === "string" ? reason : "Media upload aborted");
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfAborted(signal);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      const reason = signal?.reason;
+      reject(reason instanceof Error ? reason : new Error(typeof reason === "string" ? reason : "Media upload aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function withRetries<T>(
+  fn: () => Promise<T>,
+  maxRetries: number,
+  signal?: AbortSignal,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    throwIfAborted(signal);
+    try {
+      return await fn();
+    } catch (err) {
+      const retryable = err instanceof TwitterApiError && RETRYABLE_STATUSES.has(err.status);
+      if (!retryable || attempt >= maxRetries) {
+        throw err;
+      }
+      const backoffMs =
+        err.rateLimit?.retryAfterMs ?? Math.min(5_000, 300 * 2 ** attempt);
+      attempt += 1;
+      await sleepAbortable(Math.max(50, backoffMs), signal);
+    }
+  }
 }
 
 export function createMediaNamespace(core: ClientCore): MediaNamespace {
   const ns: MediaNamespace = {
     async upload(input, options) {
+      throwIfAborted(options.signal);
       const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-      const chunkSize = options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE;
+      const isVideo = options.mimeType.startsWith("video/");
+      const chunkSize =
+        options.chunkSizeBytes ?? (isVideo ? DEFAULT_VIDEO_CHUNK_SIZE : DEFAULT_CHUNK_SIZE);
       const category = options.category ?? inferCategory(options.mimeType);
+      const uploadPath = options.useV2 ? "/i/media/upload2.json" : "/i/media/upload.json";
+      const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
 
-      const initRaw = await core.rest("/i/media/upload.json", {
-        host: UPLOAD_HOST,
-        method: "POST",
-        contentType: "form",
-        requireAuth: true,
-        body: {
-          command: "INIT",
-          total_bytes: String(bytes.byteLength),
-          media_type: options.mimeType,
-          media_category: category,
-        },
-      });
+      const initRaw = await withRetries(
+        () =>
+          core.rest(uploadPath, {
+            host: UPLOAD_HOST,
+            method: "POST",
+            contentType: "form",
+            requireAuth: true,
+            body: {
+              command: "INIT",
+              total_bytes: String(bytes.byteLength),
+              media_type: options.mimeType,
+              media_category: category,
+            },
+          }),
+        maxRetries,
+        options.signal,
+      );
 
       const mediaIdVal = getPath(initRaw, "media_id_string") ?? getPath(initRaw, "media_id");
       const mediaId =
@@ -43,7 +102,7 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       if (!mediaId) {
         throw new TwitterApiError("Media upload INIT did not return media_id_string", {
           status: 500,
-          url: `${UPLOAD_HOST}/i/media/upload.json`,
+          url: `${UPLOAD_HOST}${uploadPath}`,
           body: initRaw,
         });
       }
@@ -51,54 +110,82 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       let segmentIndex = 0;
       for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
         const chunk = bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunkSize));
-        await core.rest("/i/media/upload.json", {
-          host: UPLOAD_HOST,
-          method: "POST",
-          contentType: "multipart",
-          requireAuth: true,
-          query: {
-            command: "APPEND",
-            media_id: mediaId,
-            segment_index: segmentIndex,
-          },
-          multipart: [
-            {
-              name: "media",
-              value: chunk,
-              filename: "blob",
-              contentType: options.mimeType,
-            },
-          ],
-        });
+        const currentIndex = segmentIndex;
+        await withRetries(
+          () =>
+            core.rest(uploadPath, {
+              host: UPLOAD_HOST,
+              method: "POST",
+              contentType: "multipart",
+              requireAuth: true,
+              query: {
+                command: "APPEND",
+                media_id: mediaId,
+                segment_index: currentIndex,
+              },
+              multipart: [
+                {
+                  name: "media",
+                  value: chunk,
+                  filename: "blob",
+                  contentType: options.mimeType,
+                },
+              ],
+            }),
+          maxRetries,
+          options.signal,
+        );
         segmentIndex += 1;
       }
 
-      let finalRaw = await core.rest("/i/media/upload.json", {
-        host: UPLOAD_HOST,
-        method: "POST",
-        contentType: "form",
-        requireAuth: true,
-        body: { command: "FINALIZE", media_id: mediaId },
-      });
+      let finalRaw = await withRetries(
+        () =>
+          core.rest(uploadPath, {
+            host: UPLOAD_HOST,
+            method: "POST",
+            contentType: "form",
+            requireAuth: true,
+            body: { command: "FINALIZE", media_id: mediaId },
+          }),
+        maxRetries,
+        options.signal,
+      );
 
       let state = getPath(finalRaw, "processing_info", "state");
       const maxPolls = options.maxPollAttempts ?? 15;
-      for (let attempt = 0; attempt < maxPolls && (state === "pending" || state === "in_progress"); attempt += 1) {
+      for (
+        let attempt = 0;
+        attempt < maxPolls && (state === "pending" || state === "in_progress");
+        attempt += 1
+      ) {
         const checkAfter = Number(getPath(finalRaw, "processing_info", "check_after_secs") ?? 1);
-        await new Promise((resolve) => setTimeout(resolve, Math.max(100, checkAfter * 1000)));
-        finalRaw = await core.rest("/i/media/upload.json", {
-          host: UPLOAD_HOST,
-          method: "GET",
-          requireAuth: true,
-          query: { command: "STATUS", media_id: mediaId },
-        });
+        await sleepAbortable(Math.max(100, checkAfter * 1000), options.signal);
+        finalRaw = await withRetries(
+          () =>
+            core.rest(uploadPath, {
+              host: UPLOAD_HOST,
+              method: "GET",
+              requireAuth: true,
+              query: { command: "STATUS", media_id: mediaId },
+            }),
+          maxRetries,
+          options.signal,
+        );
         state = getPath(finalRaw, "processing_info", "state");
       }
 
       if (state === "failed") {
         throw new TwitterApiError("Media processing failed", {
           status: 500,
-          url: `${UPLOAD_HOST}/i/media/upload.json`,
+          url: `${UPLOAD_HOST}${uploadPath}`,
+          body: finalRaw,
+        });
+      }
+
+      if (state === "pending" || state === "in_progress") {
+        throw new TwitterApiError(`Media processing timed out while still ${state}`, {
+          status: 504,
+          url: `${UPLOAD_HOST}${uploadPath}`,
           body: finalRaw,
         });
       }

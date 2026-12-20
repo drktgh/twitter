@@ -1,4 +1,12 @@
-import type { BrowserPreset, StorageState } from "@drktgh/virtual";
+import type {
+  BrowserPreset,
+  NetworkInterfaceOptions,
+  NetworkRule,
+  ProfileOverrides,
+  ResourceLimits,
+  StorageState,
+} from "@drktgh/virtual";
+import type { RateLimitInfo } from "./errors.ts";
 
 /** Outbound request executed by a {@link TwitterTransport}. */
 export interface TransportRequest {
@@ -11,6 +19,7 @@ export interface TransportRequest {
   readonly signTransactionId?: boolean;
   readonly requireAuth?: boolean;
   readonly includeCookies?: boolean;
+  readonly keepalive?: boolean;
   readonly timeoutMs?: number;
 }
 
@@ -30,6 +39,17 @@ export interface TransportResponse {
   readonly headers: Readonly<Record<string, string>>;
   readonly text: string;
   readonly json: unknown;
+  readonly rateLimit?: RateLimitInfo;
+}
+
+/** Summary emitted to {@link TwitterClientOptions.onResponse}. */
+export interface ResponseHookInfo {
+  readonly method: string;
+  readonly url: string;
+  readonly status: number;
+  readonly ok: boolean;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly rateLimit: RateLimitInfo;
 }
 
 /** Transport abstraction decoupling `TwitterClient` from `@drktgh/virtual` for tests. */
@@ -61,10 +81,14 @@ export interface LoginResult {
 export interface GraphQLCallOptions {
   readonly variables?: Readonly<Record<string, unknown>>;
   readonly features?: Readonly<Record<string, unknown>>;
+  readonly fieldToggles?: Readonly<Record<string, unknown>>;
   readonly providers?: Readonly<Record<string, unknown>>;
   readonly raw?: boolean;
   readonly method?: "GET" | "POST";
   readonly headers?: Readonly<Record<string, string>>;
+  readonly keepalive?: boolean;
+  readonly timeoutMs?: number;
+  readonly graphqlEndpoint?: string;
   readonly retryOnStale?: boolean;
   readonly requireAuth?: boolean;
 }
@@ -78,6 +102,9 @@ export interface RestCallOptions {
   readonly multipart?: readonly TransportMultipartField[];
   readonly headers?: Readonly<Record<string, string>>;
   readonly host?: string;
+  readonly raw?: boolean;
+  readonly keepalive?: boolean;
+  readonly timeoutMs?: number;
   readonly signTransactionId?: boolean;
   readonly requireAuth?: boolean;
 }
@@ -94,8 +121,22 @@ export interface TwitterClientOptions {
   readonly featureFlagsPath?: string;
   /** Optional explicit path to compiled Rust `virtual_bridge` binary. */
   readonly bridgeBinaryPath?: string;
-  /** Optional HTTP/SOCKS proxy URL forwarded to `@drktgh/virtual`. */
+  /** Optional HTTP/SOCKS proxy URL forwarded to `@drktgh/virtual` `network.proxyUrl`. */
   readonly proxyUrl?: string;
+  /** Optional outbound HTTP/HTTPS client configuration forwarded to `@drktgh/virtual`. */
+  readonly network?: NetworkInterfaceOptions;
+  /** Optional profile overrides layered on top of the browser preset. */
+  readonly profileOverrides?: ProfileOverrides;
+  /** Optional deterministic resource limits forwarded to `@drktgh/virtual`. */
+  readonly limits?: ResourceLimits;
+  /** Optional HAR 1.2 path or JSON string for deterministic offline replay. */
+  readonly replayHar?: string;
+  /** Block heavy analytics/media assets during virtual browser boot. @defaultValue `true` */
+  readonly blockHeavyAssets?: boolean;
+  /** Additional URL routing rules registered before `goto("https://x.com")`. */
+  readonly networkRules?: readonly NetworkRule[];
+  /** Override base GraphQL endpoint (e.g. `"https://x.com/i/api/graphql"`). */
+  readonly graphqlEndpoint?: string;
   /** Browser locale (e.g. `"en-US"` or `"en-GB"`). */
   readonly locale?: string;
   /** IANA timezone (e.g. `"UTC"` or `"Asia/Jakarta"`). */
@@ -108,6 +149,16 @@ export interface TwitterClientOptions {
   readonly autoRefreshCatalog?: boolean;
   /** Maximum age of a cached `x-apis.json` before it is considered stale. @defaultValue `86_400_000` (24h) */
   readonly catalogTtlMs?: number;
+  /** Minimum interval between automatic stale-operation catalog refreshes. @defaultValue `60_000` */
+  readonly catalogRefreshCooldownMs?: number;
+  /** Optional observer invoked after every GraphQL or REST HTTP response. */
+  readonly onResponse?: (info: ResponseHookInfo) => void;
+  /** Whether to automatically retry HTTP `429` responses after waiting. @defaultValue `false` */
+  readonly retryOnRateLimit?: boolean;
+  /** Maximum automatic HTTP `429` retry attempts when `retryOnRateLimit` is `true`. @defaultValue `2` */
+  readonly maxRateLimitRetries?: number;
+  /** Upper bound (ms) on any single automatic `429` retry wait. @defaultValue `15_000` */
+  readonly maxRateLimitWaitMs?: number;
   /** Preloaded API catalog (useful for offline usage and unit tests). */
   readonly catalog?: import("./discovery/catalog.ts").XApiCatalog;
   /** Preloaded feature flags map (useful for offline usage and unit tests). */
@@ -127,8 +178,17 @@ export interface PageOptions {
 /** Options for uploading media via `client.media.upload()`. */
 export interface MediaUploadOptions {
   readonly mimeType: string;
-  readonly category?: "tweet_image" | "tweet_gif" | "tweet_video" | "dm_image" | "dm_video";
+  readonly category?:
+    | "tweet_image"
+    | "tweet_gif"
+    | "tweet_video"
+    | "amplify_video"
+    | "dm_image"
+    | "dm_video";
   readonly altText?: string;
   readonly chunkSizeBytes?: number;
   readonly maxPollAttempts?: number;
+  readonly useV2?: boolean;
+  readonly maxRetries?: number;
+  readonly signal?: AbortSignal;
 }

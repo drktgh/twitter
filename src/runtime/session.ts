@@ -4,17 +4,61 @@ import {
   createVirtual,
   type BrowserPreset,
   type CookieRecord,
+  type DiagnoseReport,
+  type NetworkInterfaceOptions,
+  type NetworkRule,
+  type ProfileOverrides,
+  type ResourceLimits,
   type StorageState,
   type VirtualSession,
 } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
+const DEFAULT_BLOCKED_BOOT_PATTERNS = [
+  "*://video.twimg.com/*",
+  "*://pbs.twimg.com/*",
+  "*://sentry.io/*",
+  "*://*.sentry.io/*",
+  "*://analytics.x.com/*",
+  "*://analytics.twitter.com/*",
+  "*://www.google-analytics.com/*",
+] as const;
+
+export function normalizeClientLanguage(locale: string): string {
+  const primary = locale.split("-")[0]?.trim().toLowerCase();
+  return primary && primary.length > 0 ? primary : "en";
+}
+
+export function resolveDefaultBridgeBinary(): string | undefined {
+  if (process.env.VIRTUAL_BRIDGE_BIN) {
+    return undefined;
+  }
+  const candidates = [
+    resolve(import.meta.dir, "../../../virtual/target/release/virtual_bridge"),
+    resolve(import.meta.dir, "../../../virtual/target/debug/virtual_bridge"),
+    resolve(process.cwd(), "../virtual/target/release/virtual_bridge"),
+    resolve(process.cwd(), "../virtual/target/debug/virtual_bridge"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 export interface VirtualRuntimeOptions {
   readonly browser: BrowserPreset;
   readonly cacheDir?: string;
   readonly bridgeBinaryPath?: string;
   readonly proxyUrl?: string;
+  readonly network?: NetworkInterfaceOptions;
+  readonly profileOverrides?: ProfileOverrides;
+  readonly limits?: ResourceLimits;
+  readonly replayHar?: string;
+  readonly blockHeavyAssets?: boolean;
+  readonly networkRules?: readonly NetworkRule[];
   readonly locale: string;
   readonly timezone: string;
   readonly timeoutMs: number;
@@ -37,6 +81,25 @@ export class VirtualRuntime implements AsyncDisposable {
 
   constructor(options: VirtualRuntimeOptions) {
     this.options = options;
+  }
+
+  /** Build a {@link VirtualRuntime} pre-attached to a forked {@link VirtualSession}. */
+  static async fromForkedSession(
+    options: VirtualRuntimeOptions,
+    session: VirtualSession,
+    tx: TxIdGenerator,
+    inherited: {
+      readonly bearerToken: string | null;
+      readonly guestActivatePath: string;
+    },
+  ): Promise<VirtualRuntime> {
+    const rt = new VirtualRuntime(options);
+    rt.session = session;
+    rt.tx = tx;
+    rt.bearerToken = inherited.bearerToken;
+    rt.guestActivatePath = inherited.guestActivatePath;
+    await rt.syncCookies();
+    return rt;
   }
 
   get isAuthenticated(): boolean {
@@ -63,6 +126,15 @@ export class VirtualRuntime implements AsyncDisposable {
     return this.options.timezone;
   }
 
+  get timeoutMs(): number {
+    return this.options.timeoutMs;
+  }
+
+  /** Clear the cached guest token so the next request re-activates a fresh one. */
+  invalidateGuestToken(): void {
+    this.guestToken = null;
+  }
+
   /** Lazily boot `@drktgh/virtual`, load `https://x.com`, and initialize live tx-id signing. */
   async ensureBooted(initialState?: StorageState): Promise<{
     readonly session: VirtualSession;
@@ -72,23 +144,51 @@ export class VirtualRuntime implements AsyncDisposable {
       return { session: this.session, tx: this.tx };
     }
 
+    const bridgeBinaryPath = this.options.bridgeBinaryPath ?? resolveDefaultBridgeBinary();
+    const network: NetworkInterfaceOptions = {
+      timeoutMs: this.options.timeoutMs,
+      ...this.options.network,
+      ...(this.options.proxyUrl ? { proxyUrl: this.options.proxyUrl } : {}),
+    };
+    const limits: ResourceLimits = {
+      timeoutMs: this.options.timeoutMs,
+      ...this.options.limits,
+    };
+    const profileOverrides: ProfileOverrides = {
+      timezone: this.options.timezone,
+      language: this.options.locale,
+      languages: [this.options.locale, "en-US", "en"],
+      ...this.options.profileOverrides,
+    };
+
     const session = await createVirtual({
       browser: this.options.browser,
       profile: "stealth",
       origin: "https://x.com",
-      defaultNetworkMode: "passthrough",
+      defaultNetworkMode: this.options.replayHar ? "replay" : "passthrough",
       ...(this.options.cacheDir ? { cacheDir: resolve(this.options.cacheDir) } : {}),
-      ...(this.options.bridgeBinaryPath ? { bridgeBinaryPath: this.options.bridgeBinaryPath } : {}),
-      ...(this.options.proxyUrl ? { networkInterface: { proxyUrl: this.options.proxyUrl } } : {}),
+      ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
+      ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
+      network,
       seed: this.options.seed ?? (Date.now() >>> 0),
       clockStartMs: Date.now(),
-      limits: { timeoutMs: this.options.timeoutMs },
-      profileOverrides: {
-        timezone: this.options.timezone,
-        language: this.options.locale,
-        languages: [this.options.locale, "en-US", "en"],
-      },
+      limits,
+      profileOverrides,
     });
+
+    if (this.options.blockHeavyAssets !== false) {
+      for (const pattern of DEFAULT_BLOCKED_BOOT_PATTERNS) {
+        await session.network.addRule({
+          url_pattern: pattern,
+          action: { kind: "block", reason: "boot-heavy-asset" },
+        });
+      }
+    }
+    if (this.options.networkRules) {
+      for (const rule of this.options.networkRules) {
+        await session.network.addRule(rule);
+      }
+    }
 
     if (initialState) {
       await session.importState(initialState);
@@ -214,8 +314,9 @@ export class VirtualRuntime implements AsyncDisposable {
     }
     const guestUrl = `https://api.x.com${this.guestActivatePath}`;
     const txId = await tx.generateForUrl(guestUrl, "POST");
+    const lang = normalizeClientLanguage(this.options.locale);
     const res = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
-      `async (url, auth, signedTx) => {
+      `async (url, auth, signedTx, clientLang) => {
         const resp = await fetch(url, {
           method: "POST",
           credentials: "include",
@@ -223,14 +324,14 @@ export class VirtualRuntime implements AsyncDisposable {
             authorization: auth,
             "x-client-transaction-id": signedTx,
             "x-twitter-active-user": "yes",
-            "x-twitter-client-language": "en",
+            "x-twitter-client-language": clientLang,
           },
         });
         const json = await resp.json().catch(() => ({}));
         return { status: resp.status, guest_token: json.guest_token };
       }`,
-      [guestUrl, this.bearerToken, txId],
-      { maxWaitMs: 25_000 },
+      [guestUrl, this.bearerToken, txId, lang],
+      { maxWaitMs: Math.max(this.options.timeoutMs, 25_000) },
     );
     if (!res.guest_token) {
       throw new TwitterAuthError(`Guest activation failed (status=${res.status})`);
@@ -241,6 +342,27 @@ export class VirtualRuntime implements AsyncDisposable {
       [this.guestToken],
     );
     return this.guestToken;
+  }
+
+  /** Fetch text through the booted virtual session so proxy, TLS, and cache rules apply. */
+  async fetchText(url: string, timeoutMs?: number): Promise<string> {
+    const { session } = await this.ensureBooted();
+    const limitMs = timeoutMs ?? this.options.timeoutMs;
+    return session.evalAsync<string>(
+      `async (u, t) => {
+        const init = { credentials: "include" };
+        if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+          init.signal = AbortSignal.timeout(t);
+        }
+        const r = await fetch(u, init);
+        if (!r.ok) {
+          throw new Error("HTTP " + r.status + " fetching " + u);
+        }
+        return r.text();
+      }`,
+      [url, limitMs],
+      { maxWaitMs: limitMs + 2_000 },
+    );
   }
 
   /** Read live runtime feature switches exposed on `window.__INITIAL_DATA__`. */
@@ -259,6 +381,35 @@ export class VirtualRuntime implements AsyncDisposable {
       throw new TwitterAuthError("X Bearer token was not discovered from loaded bundles");
     }
     return this.bearerToken;
+  }
+
+  /** Return the underlying `@drktgh/virtual` session diagnostics report. */
+  async diagnose(): Promise<DiagnoseReport> {
+    const { session } = await this.ensureBooted();
+    return session.diagnose();
+  }
+
+  /** Export recorded network traffic as a HAR 1.2 JSON string. */
+  async exportHar(): Promise<string> {
+    const { session } = await this.ensureBooted();
+    const har = await session.network.exportHar();
+    return typeof har === "string" ? har : JSON.stringify(har, null, 2);
+  }
+
+  /** Fork a warm snapshot of the current virtual session into an independent runtime. */
+  async fork(): Promise<VirtualRuntime> {
+    const { session } = await this.ensureBooted();
+    const snap = await session.snapshot();
+    try {
+      const forkedSession = await snap.fork();
+      const forkedTx = await createTxIdGenerator(forkedSession);
+      return await VirtualRuntime.fromForkedSession(this.options, forkedSession, forkedTx, {
+        bearerToken: this.bearerToken,
+        guestActivatePath: this.guestActivatePath,
+      });
+    } finally {
+      await snap.dispose();
+    }
   }
 
   /** Export the session's cookies and storage state. */

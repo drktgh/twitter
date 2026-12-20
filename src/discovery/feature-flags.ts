@@ -45,22 +45,74 @@ interface AstNode {
 
 const FEATURE_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 const MIN_KEYS_COUNT = 50;
+const MIN_DOTTED_PARTS = 40;
 const LONG_DOTTED_PATTERN = /`[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){40,}`/;
 
 function isAstNode(value: unknown): value is AstNode {
   return typeof value === "object" && value !== null && "type" in value;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function evalTemplateLiteral(node: AstNode): string | null {
+  if (!Array.isArray(node.quasis) || !Array.isArray(node.expressions)) return null;
+  const quasis = node.quasis;
+  const exprs = node.expressions;
+  if (quasis.length === 0) return null;
+
+  let out = "";
+  for (let i = 0; i < quasis.length; i += 1) {
+    const quasi = quasis[i];
+    if (!isAstNode(quasi) || !isRecord(quasi.value)) return null;
+    const cooked = quasi.value.cooked ?? quasi.value.raw;
+    if (typeof cooked !== "string") return null;
+    out += cooked;
+
+    if (i < exprs.length) {
+      const evaluated = evalLiteral(exprs[i]);
+      if (!evaluated) return null;
+      const v = evaluated.value;
+      if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        out += String(v);
+      } else {
+        return null;
+      }
+    }
+  }
+  return out;
+}
+
 function getPropertyKey(node: AstNode): string | null {
   const key = node.key;
   if (!isAstNode(key)) return null;
+  if (node.computed === true) {
+    const evaluated = evalLiteral(key);
+    if (!evaluated) return null;
+    if (
+      typeof evaluated.value === "string" ||
+      typeof evaluated.value === "number" ||
+      typeof evaluated.value === "boolean"
+    ) {
+      return String(evaluated.value);
+    }
+    return null;
+  }
   if (key.type === "Identifier" && typeof key.name === "string") return key.name;
   if (key.type === "Literal" && typeof key.value === "string") return key.value;
+  if (key.type === "TemplateLiteral") return evalTemplateLiteral(key);
   return null;
 }
 
 function evalLiteral(node: unknown): { readonly ok: true; readonly value: FeatureValue } | null {
+  while (isAstNode(node) && node.type === "ParenthesizedExpression") {
+    node = node.expression;
+  }
   if (!isAstNode(node)) return null;
+  if (node.type === "NullLiteral") {
+    return { ok: true, value: null };
+  }
   if (node.type === "Literal") {
     const v = node.value;
     if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
@@ -68,18 +120,81 @@ function evalLiteral(node: unknown): { readonly ok: true; readonly value: Featur
     }
     return null;
   }
-  if (node.type === "UnaryExpression" && node.operator === "!") {
+  if (node.type === "TemplateLiteral") {
+    const str = evalTemplateLiteral(node);
+    return str !== null ? { ok: true, value: str } : null;
+  }
+  if (node.type === "UnaryExpression") {
     const inner = evalLiteral(node.argument);
-    if (inner) return { ok: true, value: !inner.value };
-    if (isAstNode(node.argument) && node.argument.type === "Literal") {
-      return { ok: true, value: !node.argument.value };
+    if (!inner) return null;
+    if (node.operator === "!") {
+      return { ok: true, value: !inner.value };
+    }
+    if (node.operator === "-") {
+      if (typeof inner.value === "number") {
+        return { ok: true, value: -inner.value };
+      }
+      const coerced = Number(inner.value);
+      return Number.isFinite(coerced) ? { ok: true, value: -coerced } : null;
+    }
+    if (node.operator === "+") {
+      const coerced = Number(inner.value);
+      return Number.isFinite(coerced) ? { ok: true, value: coerced } : null;
     }
     return null;
   }
-  if (node.type === "UnaryExpression" && node.operator === "-") {
-    const inner = evalLiteral(node.argument);
-    if (inner && typeof inner.value === "number") {
-      return { ok: true, value: -inner.value };
+  if (node.type === "BinaryExpression") {
+    const left = evalLiteral(node.left);
+    const right = evalLiteral(node.right);
+    if (!left || !right) return null;
+    if (node.operator === "+") {
+      if (typeof left.value === "number" && typeof right.value === "number") {
+        return { ok: true, value: left.value + right.value };
+      }
+      if (
+        (typeof left.value === "string" ||
+          typeof left.value === "number" ||
+          typeof left.value === "boolean" ||
+          left.value === null) &&
+        (typeof right.value === "string" ||
+          typeof right.value === "number" ||
+          typeof right.value === "boolean" ||
+          right.value === null)
+      ) {
+        return { ok: true, value: String(left.value) + String(right.value) };
+      }
+      return null;
+    }
+    if (node.operator === "-") {
+      if (typeof left.value === "number" && typeof right.value === "number") {
+        return { ok: true, value: left.value - right.value };
+      }
+      return null;
+    }
+    return null;
+  }
+  if (node.type === "CallExpression") {
+    const callee = node.callee;
+    if (
+      isAstNode(callee) &&
+      callee.type === "MemberExpression" &&
+      callee.computed !== true &&
+      isAstNode(callee.property) &&
+      callee.property.type === "Identifier" &&
+      callee.property.name === "split" &&
+      Array.isArray(node.arguments) &&
+      node.arguments.length >= 1
+    ) {
+      const target = evalLiteral(callee.object);
+      const sep = evalLiteral(node.arguments[0]);
+      if (target && typeof target.value === "string" && sep && typeof sep.value === "string") {
+        const limit =
+          node.arguments.length >= 2 ? evalLiteral(node.arguments[1]) : null;
+        if (limit && typeof limit.value === "number") {
+          return { ok: true, value: target.value.split(sep.value, limit.value) };
+        }
+        return { ok: true, value: target.value.split(sep.value) };
+      }
     }
     return null;
   }
@@ -119,6 +234,16 @@ function walkAst(node: unknown, visit: (n: AstNode) => void): void {
   }
 }
 
+function extractDottedParts(raw: string): string[] | null {
+  if (!raw.includes(".")) return null;
+  const parts = raw.split(".");
+  if (parts.length < MIN_DOTTED_PARTS) return null;
+  for (const part of parts) {
+    if (!FEATURE_KEY_PATTERN.test(part)) return null;
+  }
+  return parts;
+}
+
 /**
  * Extracts X feature-switch keys and static default values from a live startup JS bundle.
  */
@@ -126,19 +251,37 @@ export function extractFeatureSwitchDefaults(source: string): FeatureSwitchDefau
   const keys = new Set<string>();
   const defaults: Record<string, FeatureValue> = {};
 
-  const dotted = LONG_DOTTED_PATTERN.exec(source);
-  if (dotted) {
-    const raw = dotted[0].slice(1, -1);
-    for (const part of raw.split(".")) {
-      if (FEATURE_KEY_PATTERN.test(part)) keys.add(part);
-    }
-  }
-
   let ast: unknown;
   try {
     ast = parseSync("feature-bundle.js", source, { sourceType: "module" }).program;
   } catch {
+    const dotted = LONG_DOTTED_PATTERN.exec(source);
+    if (dotted) {
+      const raw = dotted[0].slice(1, -1);
+      for (const part of raw.split(".")) {
+        if (FEATURE_KEY_PATTERN.test(part)) keys.add(part);
+      }
+    }
     return { keys: [...keys].sort(), defaults };
+  }
+
+  // Locate the longest AST string/template literal consisting purely of dot-separated flag keys.
+  let bestDottedParts: string[] = [];
+  walkAst(ast, (node) => {
+    let raw: string | null = null;
+    if (node.type === "Literal" && typeof node.value === "string") {
+      raw = node.value;
+    } else if (node.type === "TemplateLiteral" && Array.isArray(node.expressions) && node.expressions.length === 0) {
+      raw = evalTemplateLiteral(node);
+    }
+    if (!raw || raw.length < 200) return;
+    const parts = extractDottedParts(raw);
+    if (parts && parts.length > bestDottedParts.length) {
+      bestDottedParts = parts;
+    }
+  });
+  for (const part of bestDottedParts) {
+    keys.add(part);
   }
 
   let bestObj: AstNode | null = null;
@@ -174,7 +317,11 @@ export function extractFeatureSwitchDefaults(source: string): FeatureSwitchDefau
         const lit = evalLiteral(valNode);
         if (lit) {
           defaults[key] = lit.value;
-        } else if (isAstNode(valNode) && valNode.type === "ObjectExpression" && Array.isArray(valNode.properties)) {
+        } else if (
+          isAstNode(valNode) &&
+          valNode.type === "ObjectExpression" &&
+          Array.isArray(valNode.properties)
+        ) {
           for (const inner of valNode.properties) {
             if (!isAstNode(inner) || inner.type !== "Property") continue;
             if (getPropertyKey(inner) === "value") {
@@ -263,11 +410,13 @@ export function mergeFeatureFlags(input: {
 export function loadFeatureFlagsFile(path: string): FeatureFlagsSnapshot | null {
   if (!existsSync(path)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<FeatureFlagsSnapshot>;
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<FeatureFlagsSnapshot> & {
+      readonly bundle?: { readonly url?: string | null } | null;
+    };
     if (!parsed.flags || typeof parsed.flags !== "object") return null;
     return {
       settingsVersion: parsed.settingsVersion ?? null,
-      bundleUrl: parsed.bundleUrl ?? null,
+      bundleUrl: parsed.bundleUrl ?? parsed.bundle?.url ?? null,
       runtimeCount: parsed.runtimeCount ?? 0,
       summary: parsed.summary ?? {
         total: Object.keys(parsed.flags).length,
