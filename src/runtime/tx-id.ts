@@ -1,9 +1,16 @@
 import type { JsHandle, VirtualSession } from "@drktgh/virtual";
 import { TwitterError } from "../errors.ts";
+import {
+  extractModuleSpecifiersFromAst,
+  readAdaptiveBootState,
+  resolveWithStrategies,
+  type AdaptiveDiagnosticHandler,
+} from "./adaptive.ts";
 
 /** Live `x-client-transaction-id` generator backed by X's dynamically loaded module. */
 export interface TxIdGenerator extends AsyncDisposable {
   readonly moduleUrl: string;
+  readonly resolvedBy?: string;
   generate(pathOrHost: string, method: string): Promise<string>;
   generateForUrl(url: string | URL, method: string): Promise<string>;
 }
@@ -11,59 +18,173 @@ export interface TxIdGenerator extends AsyncDisposable {
 const TX_IMPORT_PATTERN =
   /=>import\([`"']([^`"']+)[`"']\)\.then\([A-Za-z_$][\w$]*=>[A-Za-z_$][\w$]*\.default\(\)\)/;
 
+const TX_LOADER_HINT = /x-client-transaction-id|ondemand\.s|transaction-id/i;
+const TX_DIRECT_EVIDENCE = /twitter-site-verification/;
+
+function looksLikeTxChunkSpecifier(spec: string): boolean {
+  if (!/\.js(?:[?#]|$)/i.test(spec)) return false;
+  return /ondemand|tx|transaction|^[./].*\.js/i.test(spec);
+}
+
 /**
- * Dynamically discover X's transaction-id module URL from scripts loaded by the page
- * without hardcoding any bundle hash.
+ * Dynamically discover X's transaction-id module URL from the live session using
+ * a tiered adaptable strategy chain (no hardcoded bundle hashes or CSS class names).
  */
-export async function discoverTxIdModuleUrl(session: VirtualSession): Promise<string> {
-  const hits = await session.network.grep(TX_IMPORT_PATTERN);
-  for (const hit of hits) {
-    const relPath = hit.captures[0];
-    if (!relPath) continue;
-    return new URL(relPath, hit.url).href;
-  }
-  const direct = await session.network.findScript(/twitter-site-verification|r-2rnpeo/);
-  if (direct) return direct.url;
-  throw new TwitterError(
-    "Could not dynamically locate X's transaction-id module in loaded scripts",
-    "TX_ID_MODULE_NOT_FOUND",
+export async function discoverTxIdModuleUrl(
+  session: VirtualSession,
+  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+): Promise<string> {
+  const resolution = await resolveWithStrategies<string>(
+    "txIdModule",
+    [
+      {
+        name: "adaptive-stack",
+        async tryResolve() {
+          const state = await readAdaptiveBootState(session);
+          if (!state || state.txIdScriptUrls.length === 0) return null;
+          // Prefer a script URL that contains verification/SVG logic if logged, else first captured.
+          const log = await session.network.log().catch(() => []);
+          const byUrl = new Map(log.map((e) => [e.url, e.response_body ?? ""]));
+          for (const url of state.txIdScriptUrls) {
+            const body = byUrl.get(url);
+            if (body && TX_DIRECT_EVIDENCE.test(body)) return url;
+          }
+          return state.txIdScriptUrls[0] ?? null;
+        },
+      },
+      {
+        name: "direct-verification-script",
+        async tryResolve() {
+          const direct = await session.network.findScript(TX_DIRECT_EVIDENCE);
+          return direct?.url ?? null;
+        },
+      },
+      {
+        name: "ast-dynamic-import",
+        async tryResolve() {
+          const log = await session.network.log().catch(() => []);
+          for (const entry of log) {
+            const body = entry.response_body;
+            if (!body || !entry.url.endsWith(".js")) continue;
+            if (!TX_LOADER_HINT.test(body) && !TX_IMPORT_PATTERN.test(body)) continue;
+            const { dynamicImports } = extractModuleSpecifiersFromAst(body);
+            // Narrow to specifiers appearing near transaction-id / ondemand hints when multiple exist.
+            const candidates = dynamicImports.filter(looksLikeTxChunkSpecifier);
+            for (const spec of candidates) {
+              const idx = body.indexOf(spec);
+              const windowSlice =
+                idx >= 0 ? body.slice(Math.max(0, idx - 320), idx + spec.length + 320) : body;
+              if (
+                TX_LOADER_HINT.test(windowSlice) ||
+                /\.default\s*\(\s*\)/.test(windowSlice)
+              ) {
+                return new URL(spec, entry.url).href;
+              }
+            }
+          }
+          return null;
+        },
+      },
+      {
+        name: "legacy-regex",
+        async tryResolve() {
+          const hits = await session.network.grep(TX_IMPORT_PATTERN);
+          for (const hit of hits) {
+            const relPath = hit.captures[0];
+            if (relPath) return new URL(relPath, hit.url).href;
+          }
+          const direct = await session.network.findScript(/twitter-site-verification|r-2rnpeo/);
+          return direct?.url ?? null;
+        },
+      },
+    ],
+    {
+      errorCode: "TX_ID_MODULE_NOT_FOUND",
+      ...(options?.onDiagnostic ? { onDiagnostic: options.onDiagnostic } : {}),
+    },
   );
+  return resolution.value;
+}
+
+async function ensureVerificationMetaAndSvgs(session: VirtualSession): Promise<number> {
+  const adaptive = await readAdaptiveBootState(session);
+
+  // Restore <meta name="twitter-site-verification"> if hydration removed or mutated <head>.
+  const hasMeta = await session.eval<boolean>(
+    'Boolean(document.querySelector(\'meta[name="twitter-site-verification"]\')?.getAttribute("content"))',
+  );
+  if (!hasMeta) {
+    let metaContent = adaptive?.verificationMetaContent ?? null;
+    if (!metaContent) {
+      const metaHits = await session.network.grep(
+        /<meta[^>]*name=["']twitter-site-verification["'][^>]*content=["']([^"']+)["']/i,
+      );
+      metaContent = metaHits[0]?.captures[0] ?? null;
+    }
+    if (metaContent) {
+      await session.eval(`(() => {
+        const meta = document.createElement("meta");
+        meta.setAttribute("name", "twitter-site-verification");
+        meta.setAttribute("content", ${JSON.stringify(metaContent)});
+        (document.head || document.documentElement).appendChild(meta);
+      })()`);
+    }
+  }
+
+  let animCount = await session.eval<number>(
+    'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+  );
+  if (animCount > 0) return animCount;
+
+  // Prefer pre-hydration DOM snapshot captured before React stripped the splash SVGs.
+  if (adaptive && adaptive.animSvgs.length > 0) {
+    const html = adaptive.animSvgs.map((s) => s.html).join("");
+    await session.eval(`(() => {
+      const host = document.getElementById("loading-x-anim-svgs") ?? document.body;
+      if (host) host.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});
+    })()`);
+    animCount = await session.eval<number>(
+      'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+    );
+    if (animCount > 0) return animCount;
+  }
+
+  // Fallback: recover exact SSR SVGs from captured HTML responses.
+  const svgHits = await session.network.grep(
+    /<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g,
+  );
+  const byId = new Map<string, string>();
+  for (const hit of svgHits) {
+    const svg = hit.match;
+    if (!svg) continue;
+    const idMatch = /id="(loading-x-anim-\d+)"/.exec(svg);
+    const id = idMatch?.[1];
+    if (id && !byId.has(id)) byId.set(id, svg);
+  }
+  if (byId.size > 0) {
+    const html = [...byId.values()].join("");
+    await session.eval(`(() => {
+      const host = document.getElementById("loading-x-anim-svgs") ?? document.body;
+      if (host) host.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});
+    })()`);
+    animCount = await session.eval<number>(
+      'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+    );
+  }
+
+  return animCount;
 }
 
 /**
  * Instantiate a live `x-client-transaction-id` generator inside `session`.
- * Must run while X's initial `<svg id="loading-x-anim-*">` and
- * `<meta name="twitter-site-verification">` elements are present in the DOM.
+ * Automatically restores `<meta name="twitter-site-verification">` and
+ * `<svg id="loading-x-anim-*">` if SPA hydration stripped them during `goto()`.
  */
-export async function createTxIdGenerator(session: VirtualSession): Promise<TxIdGenerator> {
-  let animCount = await session.eval<number>(
-    'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
-  );
-  if (animCount === 0) {
-    // Logged-out x.com SPA hydration strips `loading-x-anim-*` SVGs during goto();
-    // recover the exact SSR SVGs from the captured HTML response before initializing.
-    const svgHits = await session.network.grep(
-      /<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g,
-    );
-    const byId = new Map<string, string>();
-    for (const hit of svgHits) {
-      const svg = hit.match;
-      if (!svg) continue;
-      const idMatch = /id="(loading-x-anim-\d+)"/.exec(svg);
-      const id = idMatch?.[1];
-      if (id && !byId.has(id)) byId.set(id, svg);
-    }
-    if (byId.size > 0) {
-      const html = [...byId.values()].join("");
-      await session.eval(`(() => {
-        const host = document.getElementById("loading-x-anim-svgs") ?? document.body;
-        if (host) host.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});
-      })()`);
-      animCount = await session.eval<number>(
-        'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
-      );
-    }
-  }
+export async function createTxIdGenerator(
+  session: VirtualSession,
+  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+): Promise<TxIdGenerator> {
+  const animCount = await ensureVerificationMetaAndSvgs(session);
   if (animCount === 0) {
     throw new TwitterError(
       "Cannot initialize transaction-id generator: loading-x-anim-* SVGs are absent",
@@ -71,7 +192,7 @@ export async function createTxIdGenerator(session: VirtualSession): Promise<TxId
     );
   }
 
-  const moduleUrl = await discoverTxIdModuleUrl(session);
+  const moduleUrl = await discoverTxIdModuleUrl(session, options);
   const handle: JsHandle = await session.importModule(moduleUrl, { invokeFactory: true });
   // Prime cached keyframe/verification closures before SPA hydration removes the SVGs.
   await handle.callAsync<string>("call", [null, "/", "GET"]);

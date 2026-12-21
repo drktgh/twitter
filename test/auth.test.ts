@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
 import type { XApiCatalog } from "../src/discovery/catalog.ts";
-import { decodeJetfuelResponse } from "../src/runtime/castle.ts";
+import { decodeJetfuelResponse, resolveCastleSdk } from "../src/runtime/castle.ts";
 import type { TransportResponse, TwitterTransport } from "../src/types.ts";
 
 function encodeBinary(parts: readonly string[]): Uint8Array {
@@ -135,5 +135,30 @@ describe("HAR-style offline contract test", () => {
     expect(page.items[0]?.author?.username).toBe("tigerman");
     expect(page.items[0]?.disclosure?.isPaidPromotion).toBe(true);
     expect(page.cursorBottom).toBe("NEXT_CURSOR");
+  });
+});
+
+describe("resolveCastleSdk lazy chunk discovery", () => {
+  test("follows responsive_web_castle_public_key lazy import() and validates TextEncoder evidence", async () => {
+    const fakeSession = {
+      network: {
+        findScript: async () => null,
+        log: async () => [
+          {
+            url: "https://abs.twimg.com/x-web/x-web/assets/startup-dynamic-123.js",
+            response_body:
+              'const k = responsive_web_castle_public_key; const load = () => import("./castle-99a.js");',
+          },
+        ],
+      },
+      evalAsync: async (_expr: string, args: unknown[]) => ({
+        status: 200,
+        body: `const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "${String(args[0])}" };`,
+      }),
+    } as unknown as Parameters<typeof resolveCastleSdk>[0];
+
+    const sdk = await resolveCastleSdk(fakeSession);
+    expect(sdk?.url).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-99a.js");
+    expect(sdk?.body).toContain("createRequestToken");
   });
 });

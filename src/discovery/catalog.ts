@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
+import type { VirtualSession } from "@drktgh/virtual";
 import { parseSync } from "oxc-parser";
+import { extractModuleSpecifiersFromAst } from "../runtime/adaptive.ts";
 import { TwitterCatalogError } from "../errors.ts";
 import type { ProviderBinding } from "./providers.ts";
 
@@ -98,6 +100,8 @@ export interface DiscoverCatalogOptions {
   readonly concurrency?: number;
   readonly fetchHtml?: (url: string) => Promise<string>;
   readonly fetchChunk?: (url: string) => Promise<string | null>;
+  /** Optional live `@drktgh/virtual` session for browser-backed entry discovery. */
+  readonly session?: VirtualSession;
 }
 
 interface AstNode {
@@ -510,29 +514,134 @@ function walkAstWithEnclosing(
   }
 }
 
-/** Extract the live `entry-client-*.js` URL from an X HTML page. */
+const STARTUP_CHUNK_FILENAME_PATTERN = /(?:^|\/)startup(?:-[A-Za-z0-9_-]+)?\.js$/i;
+
+/** Derive the canonical asset base URL directly from a discovered `entry-client` URL. */
+export function deriveAssetBase(entryUrl: string, fallback = X_ASSET_BASE): string {
+  try {
+    const dirUrl = new URL(".", entryUrl).href;
+    return dirUrl.endsWith("/assets/") ? dirUrl.slice(0, -"assets/".length) : dirUrl;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Detect whether a JS chunk contains X's startup feature-switch/error-code definitions. */
+export function isStartupBundleSource(source: string): boolean {
+  if (
+    source.includes("responsive_web_castle_public_key") &&
+    source.includes("featureSwitch")
+  ) {
+    return true;
+  }
+  return (
+    source.includes("client_feature_switch") ||
+    (source.includes("BAD_AUTHENTICATION_DATA") && source.includes("RATE_LIMIT_EXCEEDED"))
+  );
+}
+
+/** Extract the live `entry-client-*.js` URL from an X HTML page (host- and path-agnostic). */
 export function discoverEntryUrl(html: string, assetBase = X_ASSET_BASE): string | null {
-  const absMatch =
-    /https:\/\/abs\.twimg\.com\/x-web\/x-web\/assets\/entry-client-[A-Za-z0-9._-]+\.js/.exec(html);
-  if (absMatch) return absMatch[0];
-  const relMatch = /["'(]((?:\.\/)?assets\/entry-client-[A-Za-z0-9._-]+\.js)["')]/.exec(html);
+  // Tier 1: <script src="..."> or <link rel="modulepreload" href="..."> on any CDN/versioned path
+  const tagMatch =
+    /<(?:script|link)[^>]+(?:src|href)=["']([^"']*entry-client[^"'\s]*\.js(?:\?[^"'\s]*)?)["']/i.exec(
+      html,
+    );
+  if (tagMatch?.[1]) {
+    const raw = tagMatch[1].replace(/^\.\//, "");
+    return /^https?:\/\//i.test(raw) ? raw : new URL(raw, assetBase).href;
+  }
+  // Tier 2: Any absolute https://.../.../entry-client*.js URL
+  const anyAbsMatch = /https?:\/\/[^"'\\\s]+\/entry-client[^"'\\\s]*\.js/.exec(html);
+  if (anyAbsMatch) return anyAbsMatch[0];
+  // Tier 3: Relative or bare entry-client*.js reference
+  const relMatch =
+    /["'(]((?:\.\/)?(?:assets\/)?entry-client[^"'\\\s]+\.js)["')]/.exec(html);
   if (relMatch?.[1]) {
     const cleaned = relMatch[1].replace(/^\.\//, "");
     return new URL(cleaned, assetBase).href;
   }
+  const bareMatch = /entry-client[^"'\\\s]+\.js/.exec(html);
+  if (bareMatch?.[0]) {
+    return new URL(bareMatch[0], assetBase).href;
+  }
   return null;
 }
 
-/** Extract reachable JS chunk references (absolute, `assets/*`, and relative imports). */
+/**
+ * Discover X's live `entry-client` URL from an active `@drktgh/virtual` session
+ * (live DOM module scripts/preloads first, then captured network log).
+ */
+export async function discoverEntryFromSession(session: VirtualSession): Promise<string | null> {
+  try {
+    const fromDom = await session.eval<string | null>(`(() => {
+      const nodes = document.querySelectorAll('script[src], link[rel="modulepreload"][href]');
+      for (const el of nodes) {
+        const ref = el.getAttribute("src") || el.getAttribute("href") || "";
+        if (/entry-client[^\s]*\.js/i.test(ref)) {
+          try { return new URL(ref, location.href).href; } catch { return ref; }
+        }
+      }
+      return null;
+    })()`);
+    if (fromDom) return fromDom;
+  } catch {
+    // Fall through to network log inspection
+  }
+  try {
+    const entries = await session.network.log();
+    for (const entry of entries) {
+      if (/entry-client[^\s]*\.js/i.test(entry.url)) return entry.url;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function normalizeChunkRef(spec: string, dir: string): string | null {
+  const cleanSpec = spec.split(/[?#]/, 1)[0] ?? "";
+  if (!cleanSpec.endsWith(".js")) return null;
+  if (/^https?:\/\//i.test(cleanSpec)) {
+    const xwebMatch = /\/x-web\/[^/]+\/(.+\.js)$/.exec(cleanSpec);
+    return xwebMatch?.[1] ? xwebMatch[1].replace(/^\/+/, "") : null;
+  }
+  if (cleanSpec.startsWith("./") || cleanSpec.startsWith("../")) {
+    const baseDir = dir && dir !== "." ? dir : "";
+    const normalized = baseDir
+      ? posix.normalize(posix.join(baseDir, cleanSpec))
+      : posix.normalize(cleanSpec);
+    const stripped = normalized.replace(/^\.\//, "").replace(/^\/+/, "");
+    if (!stripped || stripped.startsWith("..")) return null;
+    return stripped;
+  }
+  if (cleanSpec.startsWith("assets/")) {
+    return cleanSpec;
+  }
+  return null;
+}
+
+/**
+ * Extract reachable JS chunk references using `oxc-parser` AST traversal (static imports,
+ * re-exports, and dynamic `import()`) plus manifest/URL fallbacks. Supports both root-level
+ * and `assets/`-prefixed chunk layouts.
+ */
 export function extractChunkRefs(source: string, file = ""): string[] {
   const found = new Set<string>();
-  const dir = file ? posix.dirname(file.replace(/^\/+/, "")) : "";
+  const rawDir = file ? posix.dirname(file.replace(/^\/+/, "")) : "";
+  const dir = rawDir === "." ? "" : rawDir;
+
+  const { staticImports, dynamicImports } = extractModuleSpecifiersFromAst(source);
+  for (const spec of [...staticImports, ...dynamicImports]) {
+    const norm = normalizeChunkRef(spec, dir);
+    if (norm) found.add(norm);
+  }
 
   for (const m of source.matchAll(/["'`](assets\/[A-Za-z0-9._/-]+\.js)["'`]/g)) {
     if (m[1]) found.add(m[1]);
   }
   for (const m of source.matchAll(
-    /https:\/\/abs\.twimg\.com\/x-web\/x-web\/(assets\/[A-Za-z0-9._/-]+\.js)/g,
+    /https?:\/\/[^"'`\s/]+\/x-web\/[^"'`\s/]+\/([A-Za-z0-9._/-]+\.js)/g,
   )) {
     if (m[1]) found.add(m[1]);
   }
@@ -541,8 +650,8 @@ export function extractChunkRefs(source: string, file = ""): string[] {
   )) {
     const rel = m[1];
     if (!rel) continue;
-    const normalized = dir ? posix.normalize(posix.join(dir, rel)) : posix.normalize(rel);
-    if (normalized.startsWith("assets/")) found.add(normalized);
+    const norm = normalizeChunkRef(rel, dir);
+    if (norm) found.add(norm);
   }
   return [...found].sort();
 }
@@ -1759,7 +1868,7 @@ async function fetchWithTimeout(url: string): Promise<Response> {
  */
 export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Promise<XApiCatalog> {
   const origin = options.origin ?? X_ORIGIN;
-  const assetBase = options.assetBase ?? X_ASSET_BASE;
+  let assetBase = options.assetBase ?? X_ASSET_BASE;
   const cacheDir = options.cacheDir ? resolve(options.cacheDir) : undefined;
   const catalogPath =
     options.catalogPath ?? (cacheDir ? join(cacheDir, "x-apis.json") : undefined);
@@ -1798,14 +1907,29 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
     return text;
   };
 
-  const fetchHtml = options.fetchHtml ?? (async (url: string) => (await fetchWithTimeout(url)).text());
-  const html = await fetchHtml(origin);
-  const entryUrl = discoverEntryUrl(html, assetBase);
+  let entryUrl: string | null = options.session
+    ? await discoverEntryFromSession(options.session)
+    : null;
+  if (!entryUrl) {
+    const fetchHtml = options.fetchHtml ?? (async (url: string) => (await fetchWithTimeout(url)).text());
+    let html = await fetchHtml(origin);
+    entryUrl = discoverEntryUrl(html, assetBase);
+    if (!entryUrl) {
+      const homeUrl = `${origin.replace(/\/+$/, "")}/home`;
+      html = await fetchHtml(homeUrl).catch(() => "");
+      entryUrl = discoverEntryUrl(html, assetBase);
+    }
+  }
   if (!entryUrl) {
     throw new TwitterCatalogError(`Could not find entry-client-*.js URL in ${origin} HTML`);
   }
+  if (!options.assetBase) {
+    assetBase = deriveAssetBase(entryUrl, assetBase);
+  }
 
-  const entryChunk = entryUrl.replace(assetBase, "").replace(/^\/+/, "");
+  const entryChunk = entryUrl.startsWith(assetBase)
+    ? entryUrl.slice(assetBase.length).replace(/^\/+/, "")
+    : entryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/+/, "");
   const queue: string[] = [entryChunk];
   const seen = new Set<string>(queue);
   const operations = new Map<string, DiscoveredGraphQLOperation>();
@@ -1822,7 +1946,7 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       const src = await readChunk(chunk).catch(() => null);
       if (!src) continue;
 
-      if (!startupChunk && /(?:^|\/)startup-[0-9a-f]+\.js$/i.test(chunk)) {
+      if (!startupChunk && (STARTUP_CHUNK_FILENAME_PATTERN.test(chunk) || isStartupBundleSource(src))) {
         startupChunk = chunk;
       }
       if (
@@ -1989,14 +2113,16 @@ export class CatalogIndex {
         return readFileSync(explicit, "utf8");
       }
     }
-    const assetsDir = join(this.bundlesDir, "assets");
-    if (!existsSync(assetsDir)) return null;
-    try {
-      const startupFile = readdirSync(assetsDir).find((f) => /^startup-[0-9a-f]+\.js$/i.test(f));
-      return startupFile ? readFileSync(join(assetsDir, startupFile), "utf8") : null;
-    } catch {
-      return null;
+    for (const dir of [this.bundlesDir, join(this.bundlesDir, "assets")]) {
+      if (!existsSync(dir)) continue;
+      try {
+        const startupFile = readdirSync(dir).find((f) => STARTUP_CHUNK_FILENAME_PATTERN.test(f));
+        if (startupFile) return readFileSync(join(dir, startupFile), "utf8");
+      } catch {
+        // Try next directory
+      }
     }
+    return null;
   }
 
   /** Look up a GraphQL operation by exact name or ordered fallback aliases. */

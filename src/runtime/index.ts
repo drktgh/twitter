@@ -1,7 +1,22 @@
 export {
+  ADAPTIVE_BOOT_INIT_SCRIPT,
+  extractModuleSpecifiersFromAst,
+  installAdaptiveBootHooks,
+  readAdaptiveBootState,
+  resolveWithStrategies,
+  rewriteDefaultExportToGlobal,
+  type AdaptiveBootState,
+  type AdaptiveDiagnostic,
+  type AdaptiveDiagnosticHandler,
+  type CapabilityResolution,
+  type CapabilityStrategy,
+} from "./adaptive.ts";
+export {
   decodeJetfuelResponse,
   discoverCastleAndAuth,
+  importCastleHandle,
   loginWithCastleJetfuel,
+  resolveCastleSdk,
   type CastleDiscovery,
   type CastleLoginResult,
   type JetfuelDecodedStep,

@@ -17,6 +17,14 @@ describe("discovery/catalog", () => {
     const rel = discoverEntryUrl('<script src="./assets/entry-client-logged-out-9f.js"></script>');
     expect(rel).toBe("https://abs.twimg.com/x-web/x-web/assets/entry-client-logged-out-9f.js");
 
+    const rootAbs = discoverEntryUrl(
+      '<script type="module" src="https://abs.twimg.com/x-web/x-web/entry-client-xyz99.js"></script>',
+    );
+    expect(rootAbs).toBe("https://abs.twimg.com/x-web/x-web/entry-client-xyz99.js");
+
+    const rootRel = discoverEntryUrl('<script src="entry-client.v2.js"></script>');
+    expect(rootRel).toBe("https://abs.twimg.com/x-web/x-web/entry-client.v2.js");
+
     expect(discoverEntryUrl("<html><body>no bundle</body></html>")).toBeNull();
   });
 

@@ -18,6 +18,7 @@ import {
   type ResolvedClientIdentity,
   type TlsTransportPreference,
 } from "./identities.ts";
+import { installAdaptiveBootHooks, readAdaptiveBootState } from "./adaptive.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
 const DEFAULT_BLOCKED_BOOT_PATTERNS = [
@@ -224,15 +225,17 @@ export class VirtualRuntime implements AsyncDisposable {
       await session.importState(initialState);
     }
 
+    await installAdaptiveBootHooks(session);
     await session.goto(identity.origin);
     const tx = await createTxIdGenerator(session);
     await this.settleHydration(session);
 
-    const [bearerHits, guestHits] = await Promise.all([
+    const [adaptive, bearerHits, guestHits] = await Promise.all([
+      readAdaptiveBootState(session),
       session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
       session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
     ]);
-    this.bearerToken = bearerHits[0]?.captures[0] ?? this.bearerToken;
+    this.bearerToken = adaptive?.bearerToken ?? bearerHits[0]?.captures[0] ?? this.bearerToken;
     this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
 
     this.session = session;

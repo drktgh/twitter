@@ -1,7 +1,10 @@
 export {
   CatalogIndex,
+  deriveAssetBase,
   discoverCatalog,
+  discoverEntryFromSession,
   discoverEntryUrl,
+  isStartupBundleSource,
   extractCallSiteMetadata,
   extractChunkRefs,
   extractOperationArgsFromSource,

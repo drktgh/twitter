@@ -1,5 +1,12 @@
 import type { CookieRecord, JsHandle, StorageState, VirtualSession } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
+import {
+  extractModuleSpecifiersFromAst,
+  readAdaptiveBootState,
+  resolveWithStrategies,
+  rewriteDefaultExportToGlobal,
+  type AdaptiveDiagnosticHandler,
+} from "./adaptive.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
 import { normalizeClientLanguage } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";
@@ -28,6 +35,7 @@ const KNOWN_FORM_FIELDS = [
 
 export interface CastleDiscovery {
   readonly sdkUrl: string;
+  readonly sdkBody?: string;
   readonly publicKey: string;
   readonly bearerToken: string;
   readonly guestActivatePath: string;
@@ -211,20 +219,190 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
  * Dynamically discover X's Castle SDK script (`createRequestToken`), public key (`pk_*`),
  * Bearer token, guest activation path, and Jetfuel protocol version (`x-jf-v`).
  */
-export async function discoverCastleAndAuth(session: VirtualSession): Promise<CastleDiscovery> {
-  const [sdkScript, pkHits, bearerHits, guestHits, jfHits, overridePk] = await Promise.all([
-    session.network.findScript(/createRequestToken\s*[:=]/),
-    session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
-    session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
-    session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
-    session.network.grep(/x-jf-v[`'"\s:=]+[`'"](JP-\d+)[`'"]/i),
-    session.eval<string | null>(
-      "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
-    ),
-  ]);
+const CASTLE_SDK_DISCOVERY_PATTERN = /createRequestToken\s*[:=]/;
+const CASTLE_SDK_EVIDENCE_PATTERN = /new TextEncoder\(\)\.encode\(/;
+const CASTLE_LAZY_IMPORT_PATTERN =
+  /responsive_web_castle_public_key[\s\S]{0,240}?\bimport\(\s*[`'"]([^`'"]+\.js)[`'"]\s*\)/;
 
-  const bearerToken = bearerHits[0]?.captures[0] ?? null;
-  const publicKey = overridePk ?? pkHits[0]?.captures[0] ?? null;
+async function fetchCastleChunk(session: VirtualSession, sdkUrl: string): Promise<string | null> {
+  try {
+    const fetched = await session.evalAsync<{ readonly status: number; readonly body: string }>(
+      `async (url) => {
+        const resp = await fetch(url, { credentials: "omit" });
+        return { status: resp.status, body: await resp.text() };
+      }`,
+      [sdkUrl],
+      { maxWaitMs: 30_000 },
+    );
+    if (fetched.status >= 200 && fetched.status < 300 && fetched.body) {
+      return fetched.body;
+    }
+  } catch {
+    // Cross-origin fetch policy may reject; fall back to host fetch below.
+  }
+  const resp = await fetch(sdkUrl);
+  if (!resp.ok) {
+    throw new TwitterAuthError(`Failed to fetch lazy Castle SDK ${sdkUrl}: HTTP ${resp.status}`);
+  }
+  return resp.text();
+}
+
+function isVerifiedCastleBody(body: string | null | undefined): body is string {
+  return Boolean(
+    body && CASTLE_SDK_DISCOVERY_PATTERN.test(body) && CASTLE_SDK_EVIDENCE_PATTERN.test(body),
+  );
+}
+
+/**
+ * Resolve X's Castle SDK chunk using an adaptable tiered strategy chain:
+ * 1) runtime-observed stack URLs from `jf.x.com` / `$castle_token`,
+ * 2) already-loaded script containing `createRequestToken` + `TextEncoder`,
+ * 3) AST-extracted dynamic `import()` inside chunks referencing `responsive_web_castle_public_key`,
+ * 4) regex lazy-import fallback.
+ */
+export async function resolveCastleSdk(
+  session: VirtualSession,
+  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+): Promise<{ readonly url: string; readonly body: string } | null> {
+  try {
+    const resolution = await resolveWithStrategies<{ readonly url: string; readonly body: string }>(
+      "castleSdk",
+      [
+        {
+          name: "adaptive-stack",
+          async tryResolve() {
+            const state = await readAdaptiveBootState(session);
+            if (!state || state.castleScriptUrls.length === 0) return null;
+            const entries = await session.network.log().catch(() => []);
+            const byUrl = new Map(entries.map((e) => [e.url, e.response_body ?? ""]));
+            for (const url of state.castleScriptUrls) {
+              const cached = byUrl.get(url);
+              if (isVerifiedCastleBody(cached)) return { url, body: cached };
+              const fetched = await fetchCastleChunk(session, url).catch(() => null);
+              if (isVerifiedCastleBody(fetched)) return { url, body: fetched };
+            }
+            return null;
+          },
+        },
+        {
+          name: "direct-script",
+          async tryResolve() {
+            const direct = await session.network.findScript(CASTLE_SDK_DISCOVERY_PATTERN);
+            const directBody = direct?.response_body;
+            if (direct && isVerifiedCastleBody(directBody)) {
+              return { url: direct.url, body: directBody };
+            }
+            return null;
+          },
+        },
+        {
+          name: "ast-lazy-import",
+          async tryResolve() {
+            const entries = await session.network.log().catch(() => []);
+            const candidateUrls = new Set<string>();
+            for (const entry of entries) {
+              const entryBody = entry.response_body;
+              if (!entryBody || !entryBody.includes("responsive_web_castle_public_key")) continue;
+              const { dynamicImports } = extractModuleSpecifiersFromAst(entryBody);
+              for (const spec of dynamicImports) {
+                if (!/\.js(?:[?#]|$)/i.test(spec)) continue;
+                const idx = entryBody.indexOf(spec);
+                const nearby =
+                  idx >= 0
+                    ? entryBody.slice(Math.max(0, idx - 600), idx + spec.length + 600)
+                    : entryBody;
+                if (nearby.includes("responsive_web_castle_public_key") || /castle/i.test(nearby)) {
+                  candidateUrls.add(new URL(spec, entry.url).href);
+                }
+              }
+            }
+            for (const sdkUrl of candidateUrls) {
+              const fetchedBody = await fetchCastleChunk(session, sdkUrl);
+              if (isVerifiedCastleBody(fetchedBody)) {
+                return { url: sdkUrl, body: fetchedBody };
+              }
+            }
+            return null;
+          },
+        },
+        {
+          name: "regex-lazy-import",
+          async tryResolve() {
+            const entries = await session.network.log().catch(() => []);
+            for (const entry of entries) {
+              const entryBody = entry.response_body;
+              if (!entryBody) continue;
+              const match = CASTLE_LAZY_IMPORT_PATTERN.exec(entryBody);
+              if (match?.[1]) {
+                const sdkUrl = new URL(match[1], entry.url).href;
+                const fetchedBody = await fetchCastleChunk(session, sdkUrl);
+                if (isVerifiedCastleBody(fetchedBody)) {
+                  return { url: sdkUrl, body: fetchedBody };
+                }
+              }
+            }
+            return null;
+          },
+        },
+      ],
+      {
+        errorCode: "CASTLE_SDK_NOT_FOUND",
+        ...(options?.onDiagnostic ? { onDiagnostic: options.onDiagnostic } : {}),
+      },
+    );
+    return resolution.value;
+  } catch {
+    return null;
+  }
+}
+
+export async function importCastleHandle(
+  session: VirtualSession,
+  sdkUrl: string,
+  sdkBody?: string,
+): Promise<JsHandle> {
+  try {
+    return await session.importModule(sdkUrl);
+  } catch (err) {
+    if (!sdkBody) throw err;
+    const patched = rewriteDefaultExportToGlobal(sdkBody, "__castleSdk");
+    if (!patched) throw err;
+    await session.loadScript(patched, sdkUrl, true);
+    return session.handle("window.__castleSdk");
+  }
+}
+
+export async function discoverCastleAndAuth(
+  session: VirtualSession,
+  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+): Promise<CastleDiscovery> {
+  const [sdkScript, pkHits, bearerHits, guestHits, jfHits, overridePk, domPk, adaptive] =
+    await Promise.all([
+      resolveCastleSdk(session, options),
+      session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
+      session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
+      session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
+      session.network.grep(/x-jf-v[`'"\s:=]+[`'"](JP-\d+)[`'"]/i),
+      session.eval<string | null>(
+        "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
+      ),
+      session
+        .eval<string | null>(
+          `(() => {
+            for (const s of document.querySelectorAll("script")) {
+              const t = s.textContent || "";
+              const m = /responsive_web_castle_public_key["']?\s*[:=]\s*["'](pk_[A-Za-z0-9]+)["']/i.exec(t);
+              if (m && m[1]) return m[1];
+            }
+            return null;
+          })()`,
+        )
+        .catch(() => null),
+      readAdaptiveBootState(session),
+    ]);
+
+  const bearerToken = adaptive?.bearerToken ?? bearerHits[0]?.captures[0] ?? null;
+  const publicKey = overridePk ?? domPk ?? pkHits[0]?.captures[0] ?? null;
   const guestActivatePath = guestHits[0]?.captures[0] ?? "/1.1/guest/activate.json";
   const jfVersion = jfHits[0]?.captures[0] ?? DEFAULT_JF_VERSION;
 
@@ -236,6 +414,7 @@ export async function discoverCastleAndAuth(session: VirtualSession): Promise<Ca
 
   return {
     sdkUrl: sdkScript.url,
+    sdkBody: sdkScript.body,
     publicKey,
     bearerToken,
     guestActivatePath,
@@ -320,7 +499,7 @@ export async function loginWithCastleJetfuel(input: {
     );
   }
 
-  await using sdk: JsHandle = await session.importModule(discovery.sdkUrl);
+  await using sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
   // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.
