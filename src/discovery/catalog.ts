@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import type { VirtualSession } from "@drktgh/virtual";
@@ -6,6 +6,28 @@ import { parseSync } from "oxc-parser";
 import { extractModuleSpecifiersFromAst } from "../runtime/adaptive.ts";
 import { TwitterCatalogError } from "../errors.ts";
 import type { ProviderBinding } from "./providers.ts";
+import type {
+  DiscoveredGraphQLOperation,
+  DiscoveredRestEndpoint,
+  DiscoverCatalogOptions,
+  OperationMetadata,
+  RequestHeaderTemplate,
+  RequestTemplate,
+  RequiredArgumentDef,
+  XApiCatalog,
+} from "./catalog-types.ts";
+
+export type {
+  DiscoveredGraphQLOperation,
+  DiscoveredRestEndpoint,
+  DiscoverCatalogOptions,
+  OperationMetadata,
+  RequestHeaderTemplate,
+  RequestTemplate,
+  RequiredArgumentDef,
+  XApiCatalog,
+} from "./catalog-types.ts";
+export { CatalogIndex } from "./catalog-index.ts";
 
 const X_ORIGIN = "https://x.com";
 const X_ASSET_BASE = "https://abs.twimg.com/x-web/x-web/";
@@ -16,94 +38,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
-export interface RequestHeaderTemplate {
-  readonly name: string;
-  readonly value: string;
-  readonly source: string;
-  readonly when: string;
-}
 
-export interface RequestTemplate {
-  readonly method: string | null;
-  readonly url: string;
-  readonly headers: readonly RequestHeaderTemplate[];
-  readonly query?: Readonly<Record<string, unknown>> | null;
-  readonly body?: {
-    readonly contentType?: string | null;
-    readonly kind?: string | null;
-    readonly shape?: unknown;
-  } | null;
-}
-
-export interface OperationMetadata {
-  readonly forcePost: boolean;
-  readonly keepalive: boolean;
-  readonly asLoggedInAccount: boolean;
-  readonly getSendVariables: boolean;
-  readonly headers: Readonly<Record<string, string>>;
-}
-
-export interface RequiredArgumentDef {
-  readonly name: string;
-  readonly defaultValue: unknown;
-  readonly isConditionBoolean: boolean;
-}
-
-export interface DiscoveredGraphQLOperation {
-  readonly name: string;
-  readonly id: string;
-  readonly kind: "query" | "mutation" | "subscription";
-  readonly url: string;
-  readonly chunk: string;
-  readonly text?: string | null;
-  readonly metadata: OperationMetadata;
-  readonly request: RequestTemplate;
-  readonly variables?: readonly string[];
-  readonly providedVariables?: readonly string[];
-  readonly requiredArguments?: readonly RequiredArgumentDef[];
-  readonly response?: unknown;
-}
-
-export interface DiscoveredRestEndpoint {
-  readonly path: string;
-  readonly url: string;
-  readonly templated: boolean;
-  readonly chunk: string;
-  readonly request: RequestTemplate;
-  readonly requests?: readonly RequestTemplate[];
-  readonly response?: unknown;
-}
-
-export interface XApiCatalog {
-  readonly generatedAt: string;
-  readonly origin: string;
-  readonly build: string | null;
-  readonly entry: string | null;
-  readonly entries?: readonly string[];
-  readonly startupChunk?: string | null;
-  readonly providers?: Readonly<Record<string, ProviderBinding>>;
-  readonly graphql: {
-    readonly endpoint: string;
-    readonly operations: readonly DiscoveredGraphQLOperation[];
-    readonly references?: readonly unknown[];
-    readonly fragments?: Readonly<Record<string, unknown>>;
-  };
-  readonly rest: readonly DiscoveredRestEndpoint[];
-}
-
-export interface DiscoverCatalogOptions {
-  readonly cacheDir?: string;
-  readonly catalogPath?: string;
-  readonly refresh?: boolean;
-  readonly maxAgeMs?: number;
-  readonly origin?: string;
-  readonly assetBase?: string;
-  readonly concurrency?: number;
-  readonly fetchHtml?: (url: string) => Promise<string>;
-  readonly fetchChunk?: (url: string) => Promise<string | null>;
-  /** Optional live `@drktgh/virtual` session for browser-backed entry discovery. */
-  readonly session?: VirtualSession;
-}
 
 interface AstNode {
   readonly type: string;
@@ -515,7 +450,7 @@ function walkAstWithEnclosing(
   }
 }
 
-const STARTUP_CHUNK_FILENAME_PATTERN = /(?:^|\/)startup(?:-[A-Za-z0-9_-]+)?\.js$/i;
+export const STARTUP_CHUNK_FILENAME_PATTERN = /(?:^|\/)startup(?:-[A-Za-z0-9_-]+)?\.js$/i;
 
 /** Derive the canonical asset base URL directly from a discovered `entry-client` URL. */
 export function deriveAssetBase(entryUrl: string, fallback = X_ASSET_BASE): string {
@@ -579,7 +514,7 @@ export async function discoverEntryFromSession(session: VirtualSession): Promise
       const nodes = document.querySelectorAll('script[src], link[rel="modulepreload"][href]');
       for (const el of nodes) {
         const ref = el.getAttribute("src") || el.getAttribute("href") || "";
-        if (/entry-client[^\s]*\.js/i.test(ref)) {
+        if (/entry-client[^\\s]*\\.js/i.test(ref)) {
           try { return new URL(ref, location.href).href; } catch { return ref; }
         }
       }
@@ -1049,7 +984,7 @@ const PROVIDER_CHUNK_MARKERS = [
   "x-tfe-user-id",
 ];
 
-function isRelevantProviderChunk(source: string): boolean {
+export function isRelevantProviderChunk(source: string): boolean {
   for (const marker of PROVIDER_CHUNK_MARKERS) {
     if (source.includes(marker)) return true;
   }
@@ -2082,197 +2017,3 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   return catalog;
 }
 
-/** Indexed view over an {@link XApiCatalog} with alias fallback and lazy chunk enrichment. */
-export class CatalogIndex {
-  readonly raw: XApiCatalog;
-  private readonly exactOps = new Map<string, DiscoveredGraphQLOperation>();
-  private readonly lowerOps = new Map<string, DiscoveredGraphQLOperation>();
-  private readonly restByPath = new Map<string, DiscoveredRestEndpoint>();
-  private readonly bundlesDir: string | null;
-  private cachedBindings: Record<string, ProviderBinding> | null = null;
-  private readonly enrichedCache = new Map<
-    string,
-    {
-      readonly variables: readonly string[];
-      readonly providedVariables: readonly string[];
-      readonly requiredArguments: readonly RequiredArgumentDef[];
-    }
-  >();
-
-  constructor(catalog: XApiCatalog, options?: { readonly cacheDir?: string }) {
-    this.raw = catalog;
-    this.bundlesDir = options?.cacheDir ? join(resolve(options.cacheDir), "api-bundles") : null;
-    if (catalog.providers && Object.keys(catalog.providers).length > 0) {
-      this.cachedBindings = { ...catalog.providers };
-    }
-    for (const op of catalog.graphql.operations) {
-      this.exactOps.set(op.name, op);
-      this.lowerOps.set(op.name.toLowerCase(), op);
-    }
-    for (const ep of catalog.rest) {
-      this.restByPath.set(ep.path, ep);
-    }
-  }
-
-  /** Return AST-discovered Relay provider bindings (lazily scanning cached bundles if needed). */
-  getProviderBindings(): Readonly<Record<string, ProviderBinding>> {
-    if (this.cachedBindings) return this.cachedBindings;
-    if (!this.bundlesDir || !existsSync(this.bundlesDir)) {
-      this.cachedBindings = {};
-      return this.cachedBindings;
-    }
-    const assetsDir = join(this.bundlesDir, "assets");
-    if (!existsSync(assetsDir)) {
-      this.cachedBindings = {};
-      return this.cachedBindings;
-    }
-    const relevant = new Map<string, string>();
-    try {
-      for (const file of readdirSync(assetsDir)) {
-        if (!file.endsWith(".js")) continue;
-        const full = join(assetsDir, file);
-        const src = readFileSync(full, "utf8");
-        if (isRelevantProviderChunk(src) || (src.includes("Shared chunk ") && src.includes("was not registered"))) {
-          relevant.set(`assets/${file}`, src);
-        }
-      }
-      this.cachedBindings = extractProviderBindings(relevant);
-    } catch {
-      this.cachedBindings = {};
-    }
-    return this.cachedBindings;
-  }
-
-  /** Return the cached startup bundle source if available on disk. */
-  readStartupBundleSource(): string | null {
-    if (!this.bundlesDir) return null;
-    if (this.raw.startupChunk) {
-      const explicit = join(this.bundlesDir, this.raw.startupChunk.replace(/^\/+/, ""));
-      if (existsSync(explicit)) {
-        return readFileSync(explicit, "utf8");
-      }
-    }
-    for (const dir of [this.bundlesDir, join(this.bundlesDir, "assets")]) {
-      if (!existsSync(dir)) continue;
-      try {
-        const startupFile = readdirSync(dir).find((f) => STARTUP_CHUNK_FILENAME_PATTERN.test(f));
-        if (startupFile) return readFileSync(join(dir, startupFile), "utf8");
-      } catch {
-        // Try next directory
-      }
-    }
-    return null;
-  }
-
-  /** Look up a GraphQL operation by exact name or ordered fallback aliases. */
-  getOperation(nameOrAliases: string | readonly string[]): DiscoveredGraphQLOperation | null {
-    const names = typeof nameOrAliases === "string" ? [nameOrAliases] : nameOrAliases;
-    for (const name of names) {
-      const exact = this.exactOps.get(name);
-      if (exact) return this.withEnrichedArgs(exact);
-    }
-    for (const name of names) {
-      const lower = this.lowerOps.get(name.toLowerCase());
-      if (lower) return this.withEnrichedArgs(lower);
-    }
-    return null;
-  }
-
-  /** Resolve a GraphQL operation or throw {@link TwitterCatalogError} with close suggestions. */
-  requireOperation(nameOrAliases: string | readonly string[]): DiscoveredGraphQLOperation {
-    const found = this.getOperation(nameOrAliases);
-    if (found) return found;
-
-    const names = typeof nameOrAliases === "string" ? [nameOrAliases] : nameOrAliases;
-    const first = names[0] ?? "";
-    const needle = first.toLowerCase();
-    const suggestions = this.raw.graphql.operations
-      .map((op) => op.name)
-      .filter((name) => name.toLowerCase().includes(needle.slice(0, 6)))
-      .slice(0, 8);
-
-    throw new TwitterCatalogError(
-      `GraphQL operation not found in discovered catalog: ${names.join(" | ")}`,
-      { suggestions },
-    );
-  }
-
-  /** Look up a discovered REST endpoint by exact path or prefix match. */
-  getRestEndpoint(pathPattern: string): DiscoveredRestEndpoint | null {
-    const exact = this.restByPath.get(pathPattern);
-    if (exact) return exact;
-    for (const ep of this.raw.rest) {
-      if (ep.path === pathPattern || ep.path.startsWith(`${pathPattern}?`)) {
-        return ep;
-      }
-    }
-    return null;
-  }
-
-  /** Substring search across discovered GraphQL operations and REST endpoints. */
-  search(query: string): {
-    readonly graphql: readonly DiscoveredGraphQLOperation[];
-    readonly rest: readonly DiscoveredRestEndpoint[];
-  } {
-    const q = query.toLowerCase();
-    return {
-      graphql: this.raw.graphql.operations.filter((op) => op.name.toLowerCase().includes(q)),
-      rest: this.raw.rest.filter((ep) => ep.path.toLowerCase().includes(q)),
-    };
-  }
-
-  /** Merge additional discovered operations (e.g. from federated `chat.x.com` / `call.x.com` remotes). */
-  mergeOperations(ops: readonly DiscoveredGraphQLOperation[]): number {
-    let added = 0;
-    for (const op of ops) {
-      if (!this.exactOps.has(op.name)) added += 1;
-      this.exactOps.set(op.name, op);
-      this.lowerOps.set(op.name.toLowerCase(), op);
-    }
-    return added;
-  }
-
-  /** Summary counts for diagnostics and logging. */
-  stats(): {
-    readonly build: string | null;
-    readonly graphqlCount: number;
-    readonly restCount: number;
-    readonly providerCount: number;
-    readonly generatedAt: string;
-  } {
-    return {
-      build: this.raw.build,
-      graphqlCount: this.exactOps.size,
-      restCount: this.raw.rest.length,
-      providerCount: Object.keys(this.cachedBindings ?? this.raw.providers ?? {}).length,
-      generatedAt: this.raw.generatedAt,
-    };
-  }
-
-  private withEnrichedArgs(op: DiscoveredGraphQLOperation): DiscoveredGraphQLOperation {
-    const hasProviders = Boolean(op.providedVariables && op.providedVariables.length > 0);
-    const hasReqArgs = Boolean(op.requiredArguments && op.requiredArguments.length > 0);
-    if (hasProviders && hasReqArgs) return op;
-    if (!this.bundlesDir) return op;
-
-    let cached = this.enrichedCache.get(op.name);
-    if (!cached) {
-      const chunkPath = join(this.bundlesDir, op.chunk.replace(/^\/+/, ""));
-      if (!existsSync(chunkPath)) return op;
-      try {
-        const src = readFileSync(chunkPath, "utf8");
-        cached = extractOperationArgsFromSource(src, op.name);
-        this.enrichedCache.set(op.name, cached);
-      } catch {
-        return op;
-      }
-    }
-
-    return {
-      ...op,
-      variables: op.variables && op.variables.length > 0 ? op.variables : cached.variables,
-      providedVariables: hasProviders ? op.providedVariables : cached.providedVariables,
-      requiredArguments: hasReqArgs ? op.requiredArguments : cached.requiredArguments,
-    };
-  }
-}

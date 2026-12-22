@@ -50,9 +50,7 @@ export function createDmsNamespace(core: ClientCore): DmsNamespace {
       return core.rest(`/1.1/dm/conversation/${encodeURIComponent(conversationId)}.json`, {
         method: "GET",
         requireAuth: true,
-        query: {
-          ...(options.maxId ? { max_id: options.maxId } : {}),
-        },
+        query: options.maxId ? { max_id: options.maxId } : {},
       });
     },
 

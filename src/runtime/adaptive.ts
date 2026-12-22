@@ -606,7 +606,7 @@ export function saveRuntimeDiscoveryCache(
   const filePath = join(resolve(cacheDir), "runtime-discovery.json");
   const prev = loadRuntimeDiscoveryCache(cacheDir, patch.entryUrl);
   const next: RuntimeDiscoveryCacheEntry = {
-    ...(prev ?? {}),
+    ...prev,
     ...patch,
     updatedAt: new Date().toISOString(),
   };

@@ -107,7 +107,7 @@ function evaluateBinding(
         const raw = lookupRawFlag(ctx.flags, flag);
         if (raw !== undefined) {
           anySeen = true;
-          if (Boolean(raw)) return true;
+          if (raw) return true;
         }
       }
       return anySeen ? false : binding.defaultValue;

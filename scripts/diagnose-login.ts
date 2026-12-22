@@ -334,15 +334,16 @@ async function runDiagnostic(
         cachedDiscovery?.bearerToken,
     );
 
-    const discovery = await discoverCastleAndAuth(session, {
-      ...(usedCachedCastle
+    const discovery = await discoverCastleAndAuth(
+      session,
+      usedCachedCastle
         ? { cachedDiscovery }
         : {
             ...(runtime.networkSnapshot ? { snapshot: runtime.networkSnapshot } : {}),
             cacheDir: runtime.cacheDirPath,
             entryUrl: runtime.discoveredEntryUrl,
-          }),
-    });
+          },
+    );
 
     if (needsGuestIdWarmup) {
       await session.evalAsync(

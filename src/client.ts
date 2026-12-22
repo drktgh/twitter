@@ -409,15 +409,14 @@ export class TwitterClient implements AsyncDisposable {
       openWebSocket: (url, opts) => this.openWebSocket(url, opts),
     };
 
-    const self = this;
     Object.defineProperty(core, "isAuthenticated", {
-      get: () => self.isAuthenticated,
+      get: () => this.isAuthenticated,
     });
     Object.defineProperty(core, "catalog", {
-      get: () => self.requireCatalog(),
+      get: () => this.requireCatalog(),
     });
     Object.defineProperty(core, "featureFlags", {
-      get: () => self.flatFlags,
+      get: () => this.flatFlags,
     });
 
     this.tweets = createTweetsNamespace(core);
