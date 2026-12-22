@@ -1,0 +1,45 @@
+{
+  "conn": {
+    "downlink": 10,
+    "downlinkMaxIn": false,
+    "effectiveType": "4g",
+    "keys": [
+      "onchange"
+    ],
+    "present": true,
+    "proto": "NetworkInformation",
+    "rtt": 50,
+    "saveData": false,
+    "typeType": "undefined"
+  },
+  "location": {
+    "href": "https://example.com/",
+    "port": "",
+    "portType": "string",
+    "src": null
+  },
+  "networkInfoProto": [
+    "constructor",
+    "effectiveType",
+    "rtt",
+    "downlink",
+    "saveData",
+    "addEventListener",
+    "removeEventListener"
+  ],
+  "no": false,
+  "touch": {
+    "maxTouchPoints": 0,
+    "ontouchstartInWindow": false
+  },
+  "vv": {
+    "height": 900,
+    "innerHeight": 900,
+    "innerWidth": 1440,
+    "outerHeight": 988,
+    "outerWidth": 1440,
+    "screenHeight": 1080,
+    "screenWidth": 1920,
+    "width": 1440
+  }
+}

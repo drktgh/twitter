@@ -1,0 +1,52 @@
+{
+  "chromeRuntime": false,
+  "chromeRuntimeKeys": null,
+  "contentIndexInWindow": false,
+  "cssProbe": {
+    "minHeight": "0px",
+    "zIndex": "auto",
+    "zIndexMinHeightMatch": false
+  },
+  "cssSupportsAppearance": true,
+  "documentHidden": false,
+  "dpr": 1,
+  "functionToString": "function Function() { [native code] }",
+  "functionToStringLength": 37,
+  "getImageDataUndefinedMessage": "Illegal invocation",
+  "hasVideoPlaybackQuality": true,
+  "mqE": 57,
+  "mqErrMessage": "Invalid array length",
+  "mqErrMessageLength": 20,
+  "onhelp": "undefined",
+  "openDatabase": "undefined",
+  "openDbThrows": true,
+  "operaInWindow": false,
+  "oprInWindow": false,
+  "pluginsLength": 5,
+  "screenAvailWidth": 1920,
+  "setAppBadgeInNav": true,
+  "textDiff": {
+    "sum": 0,
+    "width": 52
+  },
+  "undefinedBMessage": "Cannot read properties of undefined (reading 'b')",
+  "undefinedBMessageBase64": "Q2Fubm90IHJlYWQgcHJvcGVydGllcyBvZiB1bmRlZmluZWQgKHJlYWRpbmcgJ2InKQ==",
+  "visualViewportKeys": [
+    "width",
+    "height",
+    "offsetLeft",
+    "offsetTop",
+    "pageLeft",
+    "pageTop",
+    "scale",
+    "onresize",
+    "onscroll",
+    "addEventListener",
+    "removeEventListener"
+  ],
+  "windowOuterMinusInner": {
+    "diff": 88,
+    "innerHeight": 900,
+    "outerHeight": 988
+  }
+}

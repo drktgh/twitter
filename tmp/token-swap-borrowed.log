@@ -1,0 +1,26 @@
+
+[borrow B->A] target=A -> PASS
+  pre: donorTokensUsed=2 donorTokenLens=7093+7085 targetOwnTokenLen=7073 targetLandingStatus=200 donorLandingStatus=200
+  begin_login: status=200 bytes=6088 elapsed=569ms kind=password uuids=1 actions=7 error=null
+  login_enter_password: status=200 bytes=180 elapsed=613ms kind=done uuids=0 actions=0 error=null
+
+[borrow C->D] target=D -> PASS
+  pre: donorTokensUsed=2 donorTokenLens=7093+7085 targetOwnTokenLen=7113 targetLandingStatus=200 donorLandingStatus=200
+  begin_login: status=200 bytes=4402 elapsed=598ms kind=password uuids=1 actions=4 error=null
+  login_enter_password: status=200 bytes=181 elapsed=560ms kind=done uuids=0 actions=0 error=null
+
+[self B] target=B -> PASS
+  pre: ownTokensUsed=2 ownTokenLens=7065+7061 landingStatus=200
+  begin_login: status=200 bytes=4404 elapsed=416ms kind=password uuids=1 actions=4 error=null
+  login_enter_password: status=200 bytes=182 elapsed=562ms kind=done uuids=0 actions=0 error=null
+
+[self C] target=C -> PASS
+  pre: ownTokensUsed=2 ownTokenLens=7085+7093 landingStatus=200
+  begin_login: status=200 bytes=4394 elapsed=402ms kind=password uuids=1 actions=4 error=null
+  login_enter_password: status=200 bytes=177 elapsed=546ms kind=done uuids=0 actions=0 error=null
+
+=== TOKEN SWAP SUMMARY ===
+  A<-B token: PASS begin=200/6088B pw=200/180B
+  D<-C token: PASS begin=200/4402B pw=200/181B
+  B self: PASS begin=200/4404B pw=200/182B
+  C self: PASS begin=200/4394B pw=200/177B

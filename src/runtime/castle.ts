@@ -760,29 +760,7 @@ export async function loginWithCastleJetfuel(input: {
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
-  let passkeySessionToken: string | undefined;
-  if (landing.actions.some((a) => a.includes("passkey_one_fa")) || landing.status === 200) {
-    const tPasskey = performance.now();
-    const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
-    const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
-    const passkeyCastleToken = await mintCastleToken();
-    const passkey = await fetchJetfuel(
-      session,
-      passkeyUrl,
-      "POST",
-      {
-        ...passkeyHeaders,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      {
-        $castle_token: passkeyCastleToken,
-      },
-    );
-    passkeySessionToken = passkey.uuids[0];
-    logTiming("castle.passkey_one_fa", tPasskey, `status=${passkey.status}`);
-  }
-
-  // Real wall-clock pause between passkey_one_fa and begin_login (no virtual clock skew).
+  // Real wall-clock pause before begin_login (no virtual clock skew).
   await new Promise((r) => setTimeout(r, 450));
 
   const tBegin = performance.now();
@@ -799,7 +777,6 @@ export async function loginWithCastleJetfuel(input: {
     },
     {
       username_or_email: input.username,
-      ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
       $castle_token: beginCastleToken,
     },
   );

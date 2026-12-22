@@ -1,0 +1,126 @@
+{
+  "net": {
+    "connection": true,
+    "connectionDownlinkMax": false,
+    "contentIndexInWindow": false,
+    "cssSupportsAppearance": true,
+    "downlinkMaxInProto": false,
+    "isolated": false,
+    "maxTouchPoints": 0,
+    "networkInfoInWindow": true,
+    "networkInfoType": "function",
+    "notificationPermission": "default",
+    "ontouchstartInWindow": false,
+    "sharedArrayBuffer": "function",
+    "webdriverFlagInWindow": false
+  },
+  "notification": {
+    "inWindow": true,
+    "permission": "default",
+    "permissionDesc": {
+      "hasGet": "undefined",
+      "hasValue": true,
+      "value": "default"
+    },
+    "perms": {
+      "maxActions": 2,
+      "requestPermissionType": "function"
+    },
+    "typeofVal": "function"
+  },
+  "pdfViewer": {
+    "descriptor": {
+      "configurable": true,
+      "enumerable": true,
+      "hasGet": "function",
+      "hasValue": false
+    },
+    "inNav": true,
+    "ownNamesHas": false,
+    "protoNamesHas": true,
+    "typeofVal": "boolean",
+    "value": true
+  },
+  "performance": {
+    "getEntriesByTypeType": "function",
+    "getEntriesProp": "function",
+    "inWindow": true,
+    "navEntries": [
+      {
+        "duration": 85,
+        "entryType": "navigation",
+        "name": "https://example.com",
+        "startTime": 0
+      }
+    ],
+    "resourceEntries": 0,
+    "typeofVal": "object"
+  },
+  "screen": {
+    "availHeight": 1040,
+    "availWidth": 1920,
+    "height": 1080,
+    "innerHeight": 900,
+    "innerWidth": 1440,
+    "outerHeight": 988,
+    "outerWidth": 1440,
+    "screenOwnNames": [
+      "availWidth",
+      "availHeight",
+      "availTop",
+      "availLeft",
+      "width",
+      "height",
+      "colorDepth",
+      "pixelDepth",
+      "isExtended",
+      "orientation",
+      "constructor"
+    ],
+    "vv": {
+      "height": 900,
+      "width": 1440
+    },
+    "vvOwnNames": [
+      "constructor",
+      "__defineGetter__",
+      "__defineSetter__",
+      "hasOwnProperty",
+      "__lookupGetter__",
+      "__lookupSetter__",
+      "isPrototypeOf",
+      "propertyIsEnumerable",
+      "toString",
+      "valueOf",
+      "__proto__",
+      "toLocaleString"
+    ],
+    "vvProto": "Object",
+    "width": 1920
+  },
+  "tz": {
+    "dateNow": 1760000000000,
+    "diff": 0,
+    "jan": 0,
+    "jul": 0,
+    "perfNow": 120.6
+  },
+  "url": {
+    "currentScript": null,
+    "location": "https://example.com/"
+  },
+  "webdriver": {
+    "descriptor": null,
+    "inNav": true,
+    "ownKeysHas": false,
+    "ownNamesHas": false,
+    "protoDesc": {
+      "configurable": true,
+      "enumerable": true,
+      "hasGet": "function",
+      "hasValue": false
+    },
+    "typeofVal": "boolean",
+    "value": false
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "mode": "none",
+  "outPath": "tmp/telemetry-none.json",
+  "tokenLen": 6021,
+  "trusted": {
+    "err": "Cannot read properties of undefined (reading '1')"
+  },
+  "ume": {
+    "inputStats": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0
+    ],
+    "invalidKeyCount": 0,
+    "invalidSeqCount": 0,
+    "keyCounts": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "keyTotals": [
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        null,
+        0,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            null,
+            null,
+            null,
+            0
+          ]
+        ],
+        null,
+        [
+          0
+        ]
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        0,
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            0
+          ]
+        ]
+      ],
+      [
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        [
+          0
+        ],
+        null,
+        null,
+        null,
+        0
+      ]
+    ],
+    "seqSize": 0,
+    "totalInputEvents": 0
+  },
+  "K": {
+    "absoluteFiniteSeen": false,
+    "absoluteLastTs": null,
+    "absoluteOrientationCount": 0,
+    "compassSeen": false,
+    "finiteOrientationSeen": false,
+    "noQuaternionCount": 0,
+    "orientationCount": 0,
+    "orientationErrorCount": 0,
+    "orientationLastTs": null,
+    "trustedOrientationCount": 0
+  },
+  "events": [],
+  "slots": {
+    "54": "\u0006\u0002\b\u0002\u0003\u0000\u0004[]e4ab5ce0[]w3chlsl",
+    "96": 1073741962,
+    "106": -1610612609,
+    "118": 2132,
+    "119": 2132,
+    "188": -1073741697,
+    "221": 2133,
+    "239": -16951,
+    "257": false,
+    "487": [
+      2679713220,
+      1392780079
+    ],
+    "509": [
+      2149022450,
+      742700396
+    ],
+    "591": 2132,
+    "694": "/czI0A==",
+    "695": "/czI0A==",
+    "696": "/czI0A==",
+    "697": "/czI0A==",
+    "698": "7WJiag==",
+    "760": "DuvI0A=="
+  }
+}

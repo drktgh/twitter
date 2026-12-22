@@ -46,6 +46,8 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://analytics.x.com/*",
 ] as const;
 
+const DEFAULT_VIRTUAL_SEED = 42;
+
 const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
 function logTiming(label: string, startedMs: number, extra?: string): void {
   if (!DEBUG_TIMING()) return;
@@ -268,8 +270,6 @@ export class VirtualRuntime implements AsyncDisposable {
     };
 
     const identity = this.identity;
-    const defaultSeed =
-      crypto.getRandomValues(new Uint32Array(1))[0] ?? (Date.now() >>> 0);
     const tCreate = performance.now();
     const session = await createVirtual(
       {
@@ -282,7 +282,7 @@ export class VirtualRuntime implements AsyncDisposable {
         ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
         ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
         network,
-        seed: this.options.seed ?? defaultSeed,
+        seed: this.options.seed ?? DEFAULT_VIRTUAL_SEED,
         clockStartMs: Date.now(),
         limits,
         profileOverrides,

@@ -465,29 +465,6 @@ async function runDiagnostic(
       await baseHeaders(landingUrl, "GET"),
     );
 
-    let passkeyStep: JetfuelProbeStep | undefined;
-    let passkeySessionToken: string | undefined;
-    if (landing.decoded.actions.some((a) => a.includes("passkey_one_fa")) || landing.status === 200) {
-      clocks.prePasskey = await probeClock(session);
-      const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
-      const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
-      const passkeyCastleToken = await sdk.callAsync<string>("createRequestToken");
-      passkeyStep = await fetchJetfuelWithTrace(
-        session,
-        passkeyUrl,
-        "POST",
-        {
-          ...passkeyHeaders,
-          "content-type": "application/x-www-form-urlencoded",
-        },
-        {
-          ...(useLegacyLanding ? { form_id: "landing" } : {}),
-          $castle_token: passkeyCastleToken,
-        },
-      );
-      passkeySessionToken = passkeyStep.decoded.uuids[0];
-    }
-
     if (useLegacyLanding) {
       await session.clock.advance(450);
     } else {
@@ -508,7 +485,6 @@ async function runDiagnostic(
       },
       {
         username_or_email: acc.username,
-        ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
         $castle_token: beginCastleToken,
       },
     );
@@ -560,7 +536,6 @@ async function runDiagnostic(
       },
       steps: {
         landing,
-        ...(passkeyStep ? { passkey: passkeyStep } : {}),
         begin,
       },
     };

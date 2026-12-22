@@ -1,0 +1,284 @@
+CHECKS {
+  "adblockProbe": {
+    "connected": true,
+    "leafOffsetHeight": 24,
+    "leafOffsetParentNull": false,
+    "leafOffsetWidth": 100,
+    "offsetParentTag": "BODY",
+    "rect": {
+      "height": 24,
+      "left": 0,
+      "top": 0,
+      "width": 100
+    }
+  },
+  "antiDebug": {
+    "messageHead": "toFixed() digits argument must be betwee",
+    "messageLength": 51,
+    "miValue": 80
+  },
+  "battery": {
+    "charging": true,
+    "chargingTime": 0,
+    "ctor": "Object",
+    "dischargingTime": "Infinity",
+    "level": 1,
+    "protoIsObject": true
+  },
+  "gpu": {
+    "adapter": true,
+    "featuresSize": 21,
+    "info": {
+      "architecture": "gen-12lp",
+      "description": "",
+      "device": "",
+      "subgroupMaxSize": 128,
+      "subgroupMinSize": 4,
+      "vendor": "intel"
+    },
+    "isFallback": false,
+    "limitProtoKeyCount": 36,
+    "limitsHash": 639206892,
+    "wgslFeatureCount": 13
+  },
+  "gzipEmpty": {
+    "bytes9": 10,
+    "hexHead": "1f8b080000000000000a0300",
+    "length": 20
+  },
+  "highEntropy": {
+    "empty": {
+      "brands": [
+        {
+          "brand": "Chromium",
+          "version": "158"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158"
+        }
+      ],
+      "mobile": false,
+      "platform": "Windows"
+    },
+    "emptyKeys": [
+      "brands",
+      "mobile",
+      "platform"
+    ],
+    "full": {
+      "architecture": "x86",
+      "bitness": "64",
+      "fullVersionList": [
+        {
+          "brand": "Chromium",
+          "version": "158.0.8127.109"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24.0.0.0"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158.0.8127.109"
+        }
+      ],
+      "model": "",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.109",
+      "wow64": false
+    },
+    "hasUAD": true
+  },
+  "iframeSandbox": {
+    "normal": {
+      "hasCw": true,
+      "navigatorType": "object",
+      "uaReadable": true
+    },
+    "sandbox": {
+      "message": "Blocked a frame with a different origin from accessing a cross-origin frame.",
+      "name": "SecurityError",
+      "threw": true
+    }
+  },
+  "localStorage": {
+    "available": true,
+    "readBack": true
+  },
+  "mediaDevices": {
+    "count": 3,
+    "kinds": [
+      "audioinput",
+      "videoinput",
+      "audiooutput"
+    ],
+    "ownKeys": [
+      "deviceId",
+      "kind",
+      "label",
+      "groupId"
+    ]
+  },
+  "misc": {
+    "appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "deviceMemory": 8,
+    "hardwareConcurrency": 8,
+    "languages": [
+      "en-GB",
+      "en-US",
+      "en"
+    ],
+    "mimeTypeCount": 2,
+    "performanceMemory": {
+      "jsHeapSizeLimit": 536870912,
+      "totalJSHeapSize": 22196224,
+      "usedJSHeapSize": 15384896
+    },
+    "platform": "Win32",
+    "pluginCount": 5,
+    "product": "Gecko",
+    "vendor": "Google Inc."
+  },
+  "notification": {
+    "ctor": "function",
+    "permission": "default",
+    "queryName": "notifications",
+    "queryState": "prompt"
+  },
+  "permissions": {
+    "accelerometer": "granted:accelerometer",
+    "background-fetch": "granted:background-fetch",
+    "background-sync": "granted:background-sync",
+    "camera": "prompt:camera",
+    "clipboard-read": "prompt:clipboard-read",
+    "clipboard-write": "granted:clipboard-write",
+    "display-capture": "prompt:display-capture",
+    "geolocation": "prompt:geolocation",
+    "gyroscope": "granted:gyroscope",
+    "idle-detection": "prompt:idle-detection",
+    "keyboard-lock": "granted:keyboard-lock",
+    "local-fonts": "prompt:local-fonts",
+    "magnetometer": "granted:magnetometer",
+    "microphone": "prompt:microphone",
+    "midi": "prompt:midi",
+    "payment-handler": "granted:payment-handler",
+    "periodic-background-sync": "denied:periodic-background-sync",
+    "persistent-storage": "prompt:persistent-storage",
+    "pointer-lock": "granted:pointer-lock",
+    "screen-wake-lock": "granted:screen-wake-lock",
+    "storage-access": "granted:storage-access",
+    "window-management": "prompt:window-management"
+  },
+  "types": {
+    "AudioContext": "function",
+    "CompressionStream": "function",
+    "DecompressionStream": "function",
+    "Image": "function",
+    "MutationObserver": "function",
+    "Notification": "function",
+    "OfflineAudioContext": "function",
+    "RTCPeerConnection": "function",
+    "SharedWorker": "function",
+    "Worker": "function",
+    "getBattery": "function",
+    "gpu": "object",
+    "mediaDevices": "function",
+    "permissions": "function",
+    "webkitTemporaryStorage": true
+  },
+  "webkitTemporaryStorage": {
+    "quota": 10737418240,
+    "quotaMB": 10240,
+    "usage": 0
+  }
+}
+RTC {
+  "candidates": [
+    {
+      "address": "9b2d3c4a-5e6f-4a1b-8c2d-3e4f5a6b7c8d.local",
+      "hasToJSON": true,
+      "port": 54321,
+      "protocol": "udp",
+      "relatedAddress": null,
+      "type": "host"
+    },
+    {
+      "address": "86.98.14.23",
+      "hasToJSON": true,
+      "port": 62000,
+      "protocol": "udp",
+      "relatedAddress": "0.0.0.0",
+      "type": "srflx"
+    },
+    {
+      "completeState": "complete",
+      "end": true
+    }
+  ],
+  "final": {
+    "hasLocalDescription": true,
+    "iceConnectionState": "new",
+    "iceGatheringState": "complete",
+    "localDescriptionType": "offer",
+    "sdpHasDtlsSctp": true,
+    "sdpHasUdp": true,
+    "signalingState": "have-local-offer"
+  },
+  "gatheringStates": [
+    "gathering",
+    "complete"
+  ],
+  "initial": {
+    "createDataChannel": "function",
+    "createOffer": "function",
+    "iceConnectionState": "new",
+    "iceGatheringState": "new",
+    "setLocalDescription": "function",
+    "signalingState": "stable"
+  },
+  "signalingStates": [
+    "have-local-offer"
+  ]
+}
+CANVAS {
+  "az": {
+    "dataUrlLength": 646,
+    "dataUrlPrefix": "data:image/png;base64,",
+    "naturalHeight": 10,
+    "naturalWidth": 10,
+    "outcome": "load"
+  },
+  "uz": {
+    "diff": 0,
+    "naturalHeight": 200,
+    "naturalWidth": 200,
+    "outcome": "load",
+    "pixelBytes": 160000
+  }
+}
+WORKERS {
+  "inlineWorker": {
+    "data": [
+      4,
+      false,
+      0.1999999999999318
+    ],
+    "outcome": "message"
+  },
+  "sharedWorker": {
+    "data": [
+      2,
+      false,
+      {
+        "ok": true,
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+      }
+    ],
+    "outcome": "message"
+  }
+}

@@ -1,0 +1,14 @@
+
+[self A] target=A -> PASS
+  pre: ownTokensUsed=2 ownTokenLens=7089+7089 landingStatus=200
+  begin_login: status=200 bytes=6088 elapsed=580ms kind=password uuids=1 actions=7 error=null
+  login_enter_password: status=200 bytes=180 elapsed=588ms kind=done uuids=0 actions=0 error=null
+
+[self D] target=D -> PASS
+  pre: ownTokensUsed=2 ownTokenLens=7105+7113 landingStatus=200
+  begin_login: status=200 bytes=4401 elapsed=427ms kind=password uuids=1 actions=4 error=null
+  login_enter_password: status=200 bytes=181 elapsed=585ms kind=done uuids=0 actions=0 error=null
+
+=== TOKEN SWAP SUMMARY ===
+  A self: PASS begin=200/6088B pw=200/180B
+  D self: PASS begin=200/4401B pw=200/181B

@@ -1,0 +1,753 @@
+[unpatched] PRE: {"_B":"95an30","a$":"[[null,[[null,null,null,null,null,null,null]]],[null,null,null,[null,null,null,null,null]],[null,[null,null,null,null,[null,null,null,null,null,null]]]]","currentScript":null,"gB":"000000","hB":"","hasDbg":true,"host":"example.com","href":"https://example.com/","port":"","protocol":"https:","secureContext":true,"sharedWorker":"function","ua":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36","uaData":"{\"brands\":[{\"brand\":\"Chromium\",\"version\":\"158\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24\"},{\"brand\":\"Google Chrome\",\"version\":\"158\"}],\"mobile\":false,\"platform\":\"Windows\"}"}
+[unpatched] CFG: configured
+[unpatched] INFO: {
+  "Kce": "158.0.8127.109",
+  "Lse": true,
+  "PB": false,
+  "Yie": false,
+  "Yle": false,
+  "_B": "95an30",
+  "a$": "[[null,[[null,null,null,null,null,null,null]]],[null,null,null,[null,null,null,null,null]],[null,[null,null,null,null,[null,null,null,null,null,null]]]]",
+  "arr17len": 779,
+  "bzArg": {
+    "arrLen": 3,
+    "items": [
+      {
+        "arrLen": 1,
+        "items": [
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 1,
+                "items": [
+                  {
+                    "arrLen": 10,
+                    "items": [
+                      1,
+                      true,
+                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+                      "Win32",
+                      8,
+                      8,
+                      "en-US",
+                      {
+                        "arrLen": 2,
+                        "items": [
+                          "en-US",
+                          "en"
+                        ]
+                      },
+                      "Google Inc. (NVIDIA)",
+                      "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 2,
+        "items": [
+          null,
+          {
+            "arrLen": 1,
+            "items": [
+              {
+                "arrLen": 6,
+                "items": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  {
+                    "obj": {
+                      "architecture": "x86",
+                      "bitness": "64",
+                      "brands": {
+                        "arrLen": 3,
+                        "items": [
+                          "[object Object]",
+                          "[object Object]",
+                          "[object Object]"
+                        ]
+                      },
+                      "mobile": false,
+                      "model": "",
+                      "platform": "Windows",
+                      "platformVersion": "19.0.0",
+                      "uaFullVersion": "158.0.8127.109",
+                      "wow64": false
+                    },
+                    "objKeys": 9
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 4,
+        "items": [
+          null,
+          null,
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 7,
+                "items": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  {
+                    "arrLen": 2,
+                    "items": [
+                      {
+                        "arrLen": 1,
+                        "items": [
+                          "[object Array]"
+                        ]
+                      },
+                      {
+                        "arrLen": 3,
+                        "items": [
+                          null,
+                          null,
+                          "[object Array]"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cse": "",
+  "currentScript": null,
+  "e1105": {
+    "obj": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": {
+        "arrLen": 3,
+        "items": [
+          {
+            "obj": {
+              "brand": "Chromium",
+              "version": "158"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Not.A/Brand",
+              "version": "24"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Google Chrome",
+              "version": "158"
+            },
+            "objKeys": 2
+          }
+        ]
+      },
+      "mobile": false,
+      "model": "",
+      "platform": "Windows",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.109",
+      "wow64": false
+    },
+    "objKeys": 9
+  },
+  "gB": "000000",
+  "gzResult": {
+    "arrLen": 13,
+    "items": [
+      2,
+      false,
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "[{\"brand\":\"Chromium\",\"version\":\"158\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24\"},{\"brand\":\"Google Chrome\",\"version\":\"158\"}]",
+      false,
+      "Windows",
+      "x86",
+      "64",
+      "NA",
+      "19.0.0",
+      "158.0.8127.109",
+      "[{\"brand\":\"Chromium\",\"version\":\"158.0.8127.109\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"158.0.8127.109\"}]",
+      null
+    ]
+  },
+  "hB": "",
+  "hasBzArg": true,
+  "li": {
+    "arrLen": 3,
+    "items": [
+      {
+        "arrLen": 6,
+        "items": [
+          null,
+          null,
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          },
+          null,
+          {
+            "arrLen": 3,
+            "items": [
+              null,
+              null,
+              false
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 7,
+        "items": [
+          null,
+          null,
+          null,
+          null,
+          {
+            "arrLen": 9,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          },
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 3,
+                "items": [
+                  null,
+                  null,
+                  false
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 5,
+        "items": [
+          null,
+          {
+            "arrLen": 3,
+            "items": [
+              null,
+              null,
+              "string"
+            ]
+          },
+          null,
+          null,
+          {
+            "arrLen": 7,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "msHref": "https://example.com/",
+  "msPort": "",
+  "ose": "x86",
+  "qa1105": {
+    "obj": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": {
+        "arrLen": 3,
+        "items": [
+          {
+            "obj": {
+              "brand": "Chromium",
+              "version": "158"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Not.A/Brand",
+              "version": "24"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Google Chrome",
+              "version": "158"
+            },
+            "objKeys": 2
+          }
+        ]
+      },
+      "mobile": false,
+      "model": "",
+      "platform": "Windows",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.109",
+      "wow64": false
+    },
+    "objKeys": 9
+  },
+  "slots": {
+    "23": "\u0003\u0006\u0006\u000095an30000000",
+    "249": "\u0003\u0000\u0007\u0003Windowsx86",
+    "257": true,
+    "404": "",
+    "415": 19589,
+    "474": "86.98.14.23",
+    "549": "158.0.8127.109",
+    "688": "YVk="
+  },
+  "sse": "Windows",
+  "tokenLen": 5945,
+  "tue": false
+}
+[patched-currentScript] currentScript patch test: {"info":{"initial":null,"proto":{"configurable":true,"enumerable":true,"hasGet":true,"hasSet":true,"value":null,"writable":null}},"now":["https://example.com/castle-debug.js"],"patchErr":null}
+[patched-currentScript] PRE: {"_B":"95an30","a$":"[[null,[[null,null,null,null,null,null,false]]],[null,null,null,[null,null,null,null,null]],[null,[null,null,null,null,[null,null,null,null,null,true]]]]","currentScript":null,"gB":"000000","hB":"","hasDbg":true,"host":"example.com","href":"https://example.com/","port":"","protocol":"https:","secureContext":true,"sharedWorker":"function","ua":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36","uaData":"{\"brands\":[{\"brand\":\"Chromium\",\"version\":\"158\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24\"},{\"brand\":\"Google Chrome\",\"version\":\"158\"}],\"mobile\":false,\"platform\":\"Windows\"}"}
+[patched-currentScript] CFG: configured
+[patched-currentScript] INFO: {
+  "Kce": "158.0.8127.109",
+  "Lse": true,
+  "PB": false,
+  "Yie": false,
+  "Yle": false,
+  "_B": "95an30",
+  "a$": "[[null,[[null,null,null,null,null,null,false]]],[null,null,null,[null,null,null,null,null]],[null,[null,null,null,null,[null,null,null,null,null,true]]]]",
+  "arr17len": 779,
+  "bzArg": {
+    "arrLen": 3,
+    "items": [
+      {
+        "arrLen": 1,
+        "items": [
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 1,
+                "items": [
+                  {
+                    "arrLen": 10,
+                    "items": [
+                      1,
+                      true,
+                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+                      "Win32",
+                      8,
+                      8,
+                      "en-US",
+                      {
+                        "arrLen": 2,
+                        "items": [
+                          "en-US",
+                          "en"
+                        ]
+                      },
+                      "Google Inc. (NVIDIA)",
+                      "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 2,
+        "items": [
+          null,
+          {
+            "arrLen": 1,
+            "items": [
+              {
+                "arrLen": 6,
+                "items": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  {
+                    "obj": {
+                      "architecture": "x86",
+                      "bitness": "64",
+                      "brands": {
+                        "arrLen": 3,
+                        "items": [
+                          "[object Object]",
+                          "[object Object]",
+                          "[object Object]"
+                        ]
+                      },
+                      "mobile": false,
+                      "model": "",
+                      "platform": "Windows",
+                      "platformVersion": "19.0.0",
+                      "uaFullVersion": "158.0.8127.109",
+                      "wow64": false
+                    },
+                    "objKeys": 9
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 4,
+        "items": [
+          null,
+          null,
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 7,
+                "items": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  {
+                    "arrLen": 2,
+                    "items": [
+                      {
+                        "arrLen": 1,
+                        "items": [
+                          "[object Array]"
+                        ]
+                      },
+                      {
+                        "arrLen": 3,
+                        "items": [
+                          null,
+                          null,
+                          "[object Array]"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cse": "",
+  "currentScript": null,
+  "e1105": {
+    "obj": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": {
+        "arrLen": 3,
+        "items": [
+          {
+            "obj": {
+              "brand": "Chromium",
+              "version": "158"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Not.A/Brand",
+              "version": "24"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Google Chrome",
+              "version": "158"
+            },
+            "objKeys": 2
+          }
+        ]
+      },
+      "mobile": false,
+      "model": "",
+      "platform": "Windows",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.109",
+      "wow64": false
+    },
+    "objKeys": 9
+  },
+  "gB": "000000",
+  "gzResult": {
+    "arrLen": 13,
+    "items": [
+      2,
+      false,
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "[{\"brand\":\"Chromium\",\"version\":\"158\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24\"},{\"brand\":\"Google Chrome\",\"version\":\"158\"}]",
+      false,
+      "Windows",
+      "x86",
+      "64",
+      "NA",
+      "19.0.0",
+      "158.0.8127.109",
+      "[{\"brand\":\"Chromium\",\"version\":\"158.0.8127.109\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"158.0.8127.109\"}]",
+      null
+    ]
+  },
+  "hB": "",
+  "hasBzArg": true,
+  "li": {
+    "arrLen": 3,
+    "items": [
+      {
+        "arrLen": 6,
+        "items": [
+          null,
+          null,
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          },
+          null,
+          {
+            "arrLen": 3,
+            "items": [
+              null,
+              null,
+              false
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 7,
+        "items": [
+          null,
+          null,
+          null,
+          null,
+          {
+            "arrLen": 9,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          },
+          null,
+          {
+            "arrLen": 8,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              {
+                "arrLen": 3,
+                "items": [
+                  null,
+                  null,
+                  false
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "arrLen": 5,
+        "items": [
+          null,
+          {
+            "arrLen": 3,
+            "items": [
+              null,
+              null,
+              "string"
+            ]
+          },
+          null,
+          null,
+          {
+            "arrLen": 7,
+            "items": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "msHref": "https://example.com/",
+  "msPort": "",
+  "ose": "x86",
+  "qa1105": {
+    "obj": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": {
+        "arrLen": 3,
+        "items": [
+          {
+            "obj": {
+              "brand": "Chromium",
+              "version": "158"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Not.A/Brand",
+              "version": "24"
+            },
+            "objKeys": 2
+          },
+          {
+            "obj": {
+              "brand": "Google Chrome",
+              "version": "158"
+            },
+            "objKeys": 2
+          }
+        ]
+      },
+      "mobile": false,
+      "model": "",
+      "platform": "Windows",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.109",
+      "wow64": false
+    },
+    "objKeys": 9
+  },
+  "slots": {
+    "23": "\u0003\u0006\u0006\u000095an30000000",
+    "249": "\u0003\u0000\u0007\u0003Windowsx86",
+    "257": true,
+    "404": "",
+    "415": 19589,
+    "474": "86.98.14.23",
+    "549": "158.0.8127.109",
+    "688": "YVk="
+  },
+  "sse": "Windows",
+  "tokenLen": 5949,
+  "tue": false
+}

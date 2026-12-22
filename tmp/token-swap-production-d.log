@@ -1,0 +1,3 @@
+[FAIL] D @<redacted> (password, total=6273ms): We've temporarily limited your login. Please try again later. [step=begin_login status=200]
+
+Checked 1 account(s) in 6296ms: 0 ok, 1 failed.

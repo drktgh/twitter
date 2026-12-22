@@ -1,0 +1,460 @@
+{
+  "mode": "castle",
+  "outPath": "tmp/telemetry-castle.json",
+  "tokenLen": 6209,
+  "trusted": {
+    "err": "Cannot read properties of undefined (reading '1')"
+  },
+  "ume": {
+    "inputStats": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      1
+    ],
+    "invalidKeyCount": 2,
+    "invalidSeqCount": 2,
+    "keyCounts": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "keyTotals": [
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        null,
+        0,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            null,
+            null,
+            null,
+            0
+          ]
+        ],
+        null,
+        [
+          0
+        ]
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        0,
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            0
+          ]
+        ]
+      ],
+      [
+        null,
+        null,
+        null,
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          0
+        ],
+        null,
+        null,
+        [
+          0
+        ],
+        null,
+        null,
+        null,
+        0
+      ]
+    ],
+    "seqSize": 0,
+    "totalInputEvents": 3
+  },
+  "K": {
+    "absoluteFiniteSeen": false,
+    "absoluteLastTs": 16,
+    "absoluteOrientationCount": 1,
+    "compassSeen": false,
+    "finiteOrientationSeen": false,
+    "noQuaternionCount": 1,
+    "orientationCount": 1,
+    "orientationErrorCount": 0,
+    "orientationLastTs": 16,
+    "trustedOrientationCount": 2
+  },
+  "events": [
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": "INPUT",
+      "trusted": true,
+      "type": "focusin"
+    },
+    {
+      "code": "",
+      "key": "a",
+      "target": "INPUT",
+      "trusted": false,
+      "type": "keydown"
+    },
+    {
+      "code": "",
+      "key": "a",
+      "target": "INPUT",
+      "trusted": false,
+      "type": "keyup"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": "INPUT",
+      "trusted": false,
+      "type": "input"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    },
+    {
+      "code": null,
+      "key": null,
+      "target": null,
+      "trusted": true,
+      "type": "mousemove"
+    }
+  ],
+  "slots": {
+    "54": "\u0006\u0002\b\u0002\u0003\u0000\u0004[]e4ab5ce0[]w3chlsl",
+    "96": 1073741962,
+    "106": -1610612609,
+    "118": 2132,
+    "119": 2132,
+    "188": -1073741697,
+    "221": 2132,
+    "239": -16985,
+    "257": true,
+    "487": [
+      2679713220,
+      1392780079
+    ],
+    "509": [
+      2149055218,
+      742700396
+    ],
+    "591": 2132,
+    "694": "9WZiag==",
+    "695": "/czI0A==",
+    "696": "/QQEBA==",
+    "697": "9WJiag==",
+    "698": "7WJiag==",
+    "760": "FoQEBA=="
+  }
+}
