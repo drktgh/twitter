@@ -229,7 +229,11 @@ export class VirtualRuntime implements AsyncDisposable {
       rulesToAdd.push(...this.options.networkRules);
     }
     if (rulesToAdd.length > 0) {
-      await Promise.all(rulesToAdd.map((rule) => session.network.addRule(rule)));
+      if (typeof session.network.addRules === "function") {
+        await session.network.addRules(rulesToAdd);
+      } else {
+        await Promise.all(rulesToAdd.map((rule) => session.network.addRule(rule)));
+      }
     }
 
     if (initialState) {
