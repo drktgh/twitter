@@ -340,7 +340,7 @@ export class TwitterClient implements AsyncDisposable {
     } else {
       const timezone =
         options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
-      const locale = options.locale ?? "en-US";
+      const locale = options.locale ?? "en-GB";
       this.runtime = new VirtualRuntime({
         browser: options.browser ?? this.identityProfile.defaultBrowser,
         identity: this.identityProfile,
@@ -531,13 +531,17 @@ export class TwitterClient implements AsyncDisposable {
       ...(runtime
         ? {
             fetchHtml: (url: string) => runtime.fetchText(url, timeoutMs),
-            fetchChunk: async (url: string) => {
-              try {
-                return await runtime.fetchText(url, timeoutMs);
-              } catch {
-                return null;
-              }
-            },
+            ...(this.options.proxyUrl || this.options.replayHar
+              ? {
+                  fetchChunk: async (url: string) => {
+                    try {
+                      return await runtime.fetchText(url, timeoutMs);
+                    } catch {
+                      return null;
+                    }
+                  },
+                }
+              : {}),
           }
         : {}),
     });
@@ -595,7 +599,6 @@ export class TwitterClient implements AsyncDisposable {
     if ("guest" in creds) {
       await this.runtime.ensureBooted();
       await this.runtime.ensureGuestToken();
-      await this.ensureCatalog();
       await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: true,
@@ -610,7 +613,6 @@ export class TwitterClient implements AsyncDisposable {
       const state = this.runtime.buildAuthStorageState(creds.authToken, creds.ct0);
       await this.runtime.applyStorageState(state);
       await this.runtime.ensureCsrfToken();
-      await this.ensureCatalog();
       await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
@@ -627,7 +629,6 @@ export class TwitterClient implements AsyncDisposable {
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
       }
-      await this.ensureCatalog();
       await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
@@ -643,7 +644,6 @@ export class TwitterClient implements AsyncDisposable {
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
       }
-      await this.ensureCatalog();
       await this.refreshFeatureFlags().catch(() => null);
       return {
         ok: this.runtime.isAuthenticated,
@@ -669,7 +669,6 @@ export class TwitterClient implements AsyncDisposable {
     if (!result.ok) {
       throw new TwitterAuthError(result.error ?? "Castle + Jetfuel login failed");
     }
-    await this.ensureCatalog();
     await this.refreshFeatureFlags().catch(() => null);
     return {
       ok: true,
@@ -1146,7 +1145,7 @@ export class TwitterClient implements AsyncDisposable {
   private requireCatalog(): CatalogIndex {
     if (!this.catalogIndex) {
       throw new TwitterCatalogError(
-        "API catalog is not loaded yet. Call client.login(), client.ensureCatalog(), or pass options.catalog.",
+        "API catalog is not loaded yet. Call client.ensureCatalog() or pass options.catalog.",
       );
     }
     return this.catalogIndex;

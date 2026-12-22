@@ -61,6 +61,8 @@ export interface CastleLoginResult {
   readonly guestToken: string;
   readonly storageState: StorageState;
   readonly challenge?: AuthChallenge | null;
+  readonly failedStep?: string;
+  readonly failedStatus?: number;
   readonly error: string | null;
 }
 
@@ -490,27 +492,23 @@ export async function loginWithCastleJetfuel(input: {
   readonly locale: string;
 }): Promise<CastleLoginResult> {
   const { session, tx } = input;
-  const [discovery, initialCookies] = await Promise.all([
-    discoverCastleAndAuth(session),
-    session.debug.cookies() as Promise<readonly CookieRecord[]>,
-  ]);
+  const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const clientLang = normalizeClientLanguage(input.locale);
+  const fullLocaleHeader = input.locale.toLowerCase();
 
-  // Run Castle SDK import in parallel with live `x.com` cookie warm-up when `guest_id` is absent.
-  const warmGuestPromise = initialCookies.some((c) => c.name === "guest_id")
-    ? Promise.resolve()
-    : session.evalAsync(
-        `async () => {
-          await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
-        }`,
-        [],
-        { maxWaitMs: 15_000 },
-      );
+  // Warm live `x.com` cookies (`guest_id`, `__cf_bm`) before discovering/loading Castle SDK.
+  if (!initialCookies.some((c) => c.name === "guest_id")) {
+    await session.evalAsync(
+      `async () => {
+        await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+      }`,
+      [],
+      { maxWaitMs: 15_000 },
+    );
+  }
 
-  const [sdk] = await Promise.all([
-    importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody),
-    warmGuestPromise,
-  ]);
+  const discovery = await discoverCastleAndAuth(session);
+  const sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
   await using _sdkGuard: JsHandle = sdk;
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
@@ -593,7 +591,7 @@ export async function loginWithCastleJetfuel(input: {
       "x-jf-client-theme": "light",
       "x-jf-v": discovery.jfVersion,
       "x-twitter-active-user": "yes",
-      "x-twitter-client-language": clientLang,
+      "x-twitter-client-language": fullLocaleHeader,
     };
   };
 
@@ -637,7 +635,7 @@ export async function loginWithCastleJetfuel(input: {
     },
   );
 
-  let sessionToken = begin.uuids[0];
+  const sessionToken = begin.uuids[0];
   if (!sessionToken) {
     return {
       ok: false,
@@ -645,10 +643,13 @@ export async function loginWithCastleJetfuel(input: {
       ct0: null,
       guestToken,
       storageState: await session.exportState(),
-      error: begin.error ?? `begin_login did not return session_token (status=${begin.status})`,
+      failedStep: "begin_login",
+      failedStatus: begin.status,
+      error: `${begin.error ?? "begin_login did not return session_token"} [step=begin_login status=${begin.status}]`,
     };
   }
 
+  let activeSessionToken = sessionToken;
   const pwUrl = "https://jf.x.com/onboarding/web/actions/login_enter_password";
   let lastStep = await fetchJetfuel(
     session,
@@ -661,11 +662,11 @@ export async function loginWithCastleJetfuel(input: {
     {
       username: input.username,
       password: input.password,
-      session_token: sessionToken,
+      session_token: activeSessionToken,
       $castle_token: await mintCastleToken(),
     },
   );
-  sessionToken = lastStep.uuids[0] ?? sessionToken;
+  activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
 
   let pendingChallenge: AuthChallenge | null = null;
   for (let step = 0; step < MAX_CHALLENGE_STEPS; step += 1) {
@@ -692,11 +693,11 @@ export async function loginWithCastleJetfuel(input: {
         },
         {
           text: input.email,
-          session_token: sessionToken,
+          session_token: activeSessionToken,
           $castle_token: await mintCastleToken(),
         },
       );
-      sessionToken = lastStep.uuids[0] ?? sessionToken;
+      activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
       continue;
     }
 
@@ -740,11 +741,11 @@ export async function loginWithCastleJetfuel(input: {
       },
       {
         ...payload,
-        session_token: sessionToken,
+        session_token: activeSessionToken,
         $castle_token: await mintCastleToken(),
       },
     );
-    sessionToken = lastStep.uuids[0] ?? sessionToken;
+    activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
   }
 
   // Warm `/home` so `ct0` / `twid` CSRF cookies are issued if needed.
@@ -773,11 +774,14 @@ export async function loginWithCastleJetfuel(input: {
     guestToken,
     storageState,
     ...(pendingChallenge ? { challenge: pendingChallenge } : {}),
+    ...(!authToken && !pendingChallenge
+      ? { failedStep: "login_enter_password", failedStatus: lastStep.status }
+      : {}),
     error: authToken
       ? null
       : pendingChallenge
         ? `Authentication challenge required: ${pendingChallenge.kind}`
-        : (lastStep.error ?? "auth_token cookie not issued"),
+        : `${lastStep.error ?? "auth_token cookie not issued"} [step=login_enter_password status=${lastStep.status}]`,
   };
 }
 

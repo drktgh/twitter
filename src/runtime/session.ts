@@ -21,7 +21,6 @@ import {
 import {
   captureNetworkSnapshot,
   detectEntryUrlFromSnapshot,
-  installAdaptiveBootHooks,
   loadRuntimeDiscoveryCache,
   readAdaptiveBootState,
   saveRuntimeDiscoveryCache,
@@ -30,19 +29,11 @@ import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
 const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://video.twimg.com/*",
-  "*://pbs.twimg.com/*",
-  "*://sentry.io/*",
-  "*://*.sentry.io/*",
-  "*://analytics.x.com/*",
-  "*://analytics.twitter.com/*",
-  "*://www.google-analytics.com/*",
-  "*://*.twimg.com/*.css*",
-  "*://*.twimg.com/*.woff*",
   "*://*.twimg.com/*.png*",
   "*://*.twimg.com/*.jpg*",
   "*://*.twimg.com/*.jpeg*",
   "*://*.twimg.com/*.webp*",
-  "*://*.twimg.com/*.ico*",
+  "*://*.twimg.com/*.woff2*",
 ] as const;
 
 export function normalizeClientLanguage(locale: string): string {
@@ -192,11 +183,15 @@ export class VirtualRuntime implements AsyncDisposable {
       timeoutMs: this.options.timeoutMs,
       ...this.options.limits,
     };
+    const primaryLang = normalizeClientLanguage(this.options.locale);
+    const languages = Array.from(
+      new Set([this.options.locale, "en-US", primaryLang, "en"].filter((v) => v.length > 0)),
+    );
     const profileOverrides: ProfileOverrides = {
       timezone: this.options.timezone,
       timezoneOffsetMinutes: new Date().getTimezoneOffset(),
       language: this.options.locale,
-      languages: [this.options.locale, "en-US", "en"],
+      languages,
       webglVendor: "Google Inc. (Intel)",
       webglRenderer:
         "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
@@ -241,7 +236,6 @@ export class VirtualRuntime implements AsyncDisposable {
       await session.importState(initialState);
     }
 
-    await installAdaptiveBootHooks(session);
     await session.goto(identity.origin);
     const bootSnapshot = await captureNetworkSnapshot(session);
     const entryUrl = detectEntryUrlFromSnapshot(bootSnapshot);
@@ -288,20 +282,40 @@ export class VirtualRuntime implements AsyncDisposable {
   }
 
   /**
-   * Advance hydration timers cleanly and exit early once X's initial state or
-   * runtime-observed Bearer token has hydrated (avoiding unnecessary timer ticks).
+   * Advance the virtual clock until X's client hydration stops mutating the document.
+   * Castle's DOM snapshot and late-injected stylesheets only become available after
+   * React hydration and its scheduled timers have stabilized.
    */
-  async settleHydration(session: VirtualSession, maxSteps = 6): Promise<void> {
-    for (let i = 0; i < maxSteps; i += 1) {
-      await session.clock.advance(120);
-      if (i >= 1) {
-        const hydrated = await session
-          .eval<boolean>(
-            "Boolean(window.__INITIAL_DATA__?.featureSwitchPayload || globalThis.__xAdaptive?.bearerToken)",
-          )
-          .catch(() => false);
-        if (hydrated) break;
+  async settleHydration(session: VirtualSession, maxSteps = 12): Promise<void> {
+    const runTimers = async (): Promise<void> => {
+      if (typeof session.clock.runAllTimers === "function") {
+        await session.clock.runAllTimers();
       }
+    };
+    await runTimers();
+    let previous = "";
+    let stableSteps = 0;
+    for (let step = 0; step < maxSteps; step += 1) {
+      await session.clock.advance(500);
+      await runTimers();
+      const signature = await session.eval<string>(`(() => {
+        const sheets = document.styleSheets;
+        let rules = 0;
+        for (let i = 0; i < sheets.length; i += 1) {
+          try { rules += sheets[i].cssRules.length; } catch {}
+        }
+        return [
+          document.scripts.length,
+          sheets.length,
+          rules,
+          document.querySelectorAll("*").length,
+          document.documentElement?.outerHTML?.length ?? 0,
+        ].join(":");
+      })()`);
+      if (signature === previous) stableSteps += 1;
+      else stableSteps = 0;
+      previous = signature;
+      if (step >= 2 && stableSteps >= 2) break;
     }
   }
 

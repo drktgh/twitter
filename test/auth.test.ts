@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { createTwitterClient } from "../src/client.ts";
+import type { VirtualSession } from "@drktgh/virtual";
+import { TwitterClient, createTwitterClient } from "../src/client.ts";
 import type { XApiCatalog } from "../src/discovery/catalog.ts";
-import { decodeJetfuelResponse, resolveCastleSdk } from "../src/runtime/castle.ts";
-import { discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
+import {
+  decodeJetfuelResponse,
+  loginWithCastleJetfuel,
+  resolveCastleSdk,
+} from "../src/runtime/castle.ts";
+import { VirtualRuntime } from "../src/runtime/session.ts";
+import { discoverTxIdModuleUrl, type TxIdGenerator } from "../src/runtime/tx-id.ts";
 import type { TransportResponse, TwitterTransport } from "../src/types.ts";
 
 function encodeBinary(parts: readonly string[]): Uint8Array {
@@ -193,14 +199,16 @@ describe("tx-id module discovery", () => {
       "https://abs.twimg.com/x-web/x-web/assets/c3f960068bd89.js",
     );
 
+    const htmlEntry = entries[0];
+    if (!htmlEntry) throw new Error("expected html fixture entry");
     const htmlOnlySession = {
       network: {
-        log: async () => [entries[0]],
-        findScript: async () => entries[0],
+        log: async () => [htmlEntry],
+        findScript: async () => htmlEntry,
         grep: async (pattern: RegExp | string) => {
           const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
-          const m = re.exec(html!);
-          return m ? [{ url: entries[0]!.url, captures: m.slice(1), entry: entries[0], match: m[0] }] : [];
+          const m = re.exec(html);
+          return m ? [{ url: htmlEntry.url, captures: m.slice(1), entry: htmlEntry, match: m[0] }] : [];
         },
       },
       eval: async () => null,
@@ -208,5 +216,133 @@ describe("tx-id module discovery", () => {
     await expect(discoverTxIdModuleUrl(htmlOnlySession)).rejects.toThrow(
       /Adaptive resolution failed for txIdModule/,
     );
+  });
+});
+
+describe("login hygiene & step-level errors", () => {
+  test("loginWithCastleJetfuel warms guest_id before Castle import and surfaces step=begin_login on failure", async () => {
+    const events: string[] = [];
+    const seenHeaders: Record<string, string>[] = [];
+    const session = {
+      debug: {
+        async cookies() {
+          return [{ name: "gt", value: "guest-123" }];
+        },
+      },
+      network: {
+        async log() {
+          return [
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/castle-1.js",
+              response_body:
+                'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
+            },
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
+              response_body: `responsive_web_castle_public_key: "pk_test123", Authorization: "Bearer ${"A".repeat(48)}"`,
+            },
+          ];
+        },
+      },
+      async importModule() {
+        events.push("importModule");
+        return {
+          async call(name: string) {
+            events.push(`sdk.${name}`);
+            return null;
+          },
+          async callAsync() {
+            return "ctok";
+          },
+          async dispose() {},
+          async [Symbol.asyncDispose]() {},
+        };
+      },
+      input: {
+        async moveMouse() {},
+      },
+      clock: {
+        async advance() {},
+      },
+      async eval() {
+        return null;
+      },
+      async evalAsync(fn: string, args: unknown[]) {
+        if (fn.includes("https://x.com/?mx=2")) {
+          events.push("warmGuest");
+          return null;
+        }
+        const url = String(args[0] ?? "");
+        const hdrs = args[2] as Record<string, string> | undefined;
+        if (hdrs) seenHeaders.push(hdrs);
+        if (url.includes("/onboarding/web/actions/begin_login")) {
+          return { status: 400, bodyBase64: btoa("/onboarding/web/errors?We've temporarily limited your login.") };
+        }
+        return { status: 200, bodyBase64: btoa("/onboarding/web/actions/passkey_one_fa") };
+      },
+      async exportState() {
+        return { cookies: { entries: [] }, storage: {} };
+      },
+    } as unknown as VirtualSession;
+
+    const tx = {
+      moduleUrl: "https://abs.twimg.com/x-web/x-web/assets/tx.js",
+      async generate() {
+        return "tx-1";
+      },
+      async generateForUrl() {
+        return "tx-1";
+      },
+      async [Symbol.asyncDispose]() {},
+    } as TxIdGenerator;
+
+    const result = await loginWithCastleJetfuel({
+      session,
+      tx,
+      username: "tigerman",
+      password: "secret",
+      timezone: "UTC",
+      locale: "en-US",
+    });
+
+    expect(events.indexOf("warmGuest")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("warmGuest")).toBeLessThan(events.indexOf("importModule"));
+    expect(seenHeaders[0]?.["accept-language"]).toBe("en-us");
+    expect(seenHeaders[0]?.["x-twitter-client-language"]).toBe("en-us");
+    expect(result.ok).toBe(false);
+    expect(result.failedStep).toBe("begin_login");
+    expect(result.failedStatus).toBe(400);
+    expect(result.error).toContain("[step=begin_login status=400]");
+  });
+
+  test("TwitterClient.login() does not eagerly call ensureCatalog()", async () => {
+    let ensureCatalogCalls = 0;
+    const rt = {
+      timezone: "UTC",
+      locale: "en-GB",
+      isAuthenticated: false,
+      hasCsrfToken: false,
+      hasGuestToken: true,
+      async ensureBooted() {
+        return { session: {}, tx: {} };
+      },
+      async ensureGuestToken() {
+        return "gt-1";
+      },
+      async readRuntimeFeatureFlags() {
+        return {};
+      },
+    } as unknown as VirtualRuntime;
+
+    const client = new TwitterClient({ browser: "chrome-desktop" }, rt);
+    client.ensureCatalog = async () => {
+      ensureCatalogCalls += 1;
+      throw new Error("ensureCatalog should not be called by login()");
+    };
+
+    const res = await client.login({ guest: true });
+    expect(res.ok).toBe(true);
+    expect(res.mode).toBe("guest");
+    expect(ensureCatalogCalls).toBe(0);
   });
 });

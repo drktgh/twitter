@@ -76,8 +76,9 @@ describe("adaptable runtime & AST-first discovery", () => {
   test("discoverEntryUrl and deriveAssetBase adapt to custom CDN/versioned paths and modulepreload", () => {
     const htmlV2 = `<link rel="modulepreload" href="https://cdn.x.com/x-web/v2/entry-client-99z.js">`;
     const entry = discoverEntryUrl(htmlV2);
+    if (!entry) throw new Error("expected discovered entry URL");
     expect(entry).toBe("https://cdn.x.com/x-web/v2/entry-client-99z.js");
-    expect(deriveAssetBase(entry!)).toBe("https://cdn.x.com/x-web/v2/");
+    expect(deriveAssetBase(entry)).toBe("https://cdn.x.com/x-web/v2/");
 
     expect(deriveAssetBase("https://abs.twimg.com/x-web/x-web/assets/entry-client-123.js")).toBe(
       "https://abs.twimg.com/x-web/x-web/",
@@ -239,9 +240,10 @@ describe("adaptable runtime & AST-first discovery", () => {
     } as unknown as VirtualSession;
 
     const resolved = await resolveCastleSdk(session);
-    expect(resolved?.url).toBe("https://abs.twimg.com/x-web/x-web/castle-v3.js");
+    if (!resolved) throw new Error("expected resolved Castle SDK");
+    expect(resolved.url).toBe("https://abs.twimg.com/x-web/x-web/castle-v3.js");
 
-    const handle = await importCastleHandle(session, resolved!.url, resolved!.body);
+    const handle = await importCastleHandle(session, resolved.url, resolved.body);
     expect(loadedScript).toContain("window.__castleSdk=c;");
     expect(handle).toEqual({ expr: "window.__castleSdk" } as never);
   });
@@ -289,27 +291,33 @@ describe("adaptable runtime & AST-first discovery", () => {
     expect(logCalls).toBe(1);
   });
 
-  test("VirtualRuntime.settleHydration exits early once hydrated instead of burning all ticks", async () => {
+  test("VirtualRuntime.settleHydration waits for DOM/stylesheet stability and exits early", async () => {
     let ticks = 0;
+    let timerRuns = 0;
     const session = {
       clock: {
-        async advance() {
+        async runAllTimers() {
+          timerRuns += 1;
+        },
+        async advance(ms: number) {
+          expect(ms).toBe(500);
           ticks += 1;
         },
       },
       async eval() {
-        return ticks >= 2;
+        return "3:2:42:100:5000";
       },
     } as unknown as VirtualSession;
 
     const rt = new VirtualRuntime({
       browser: "chrome-desktop",
-      locale: "en-US",
+      locale: "en-GB",
       timezone: "UTC",
       timeoutMs: 5000,
     });
-    await rt.settleHydration(session, 6);
-    expect(ticks).toBe(2);
+    await rt.settleHydration(session, 12);
+    expect(ticks).toBe(3);
+    expect(timerRuns).toBe(4);
   });
 
   test("build-hash RuntimeDiscoveryCache hits on matching entryUrl and auto-invalidates on deploy", () => {
