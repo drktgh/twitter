@@ -44,6 +44,10 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://api.x.com/1.1/jot/*",
   "*://x.com/i/api/1.1/jot/*",
   "*://analytics.x.com/*",
+  "*://accounts.google.com/*",
+  "*://*.sentry.io/*",
+  "*://api.x.com/1.1/flow/timeline.json*",
+  "*://api.x.com/1.1/help/settings.json*",
 ] as const;
 
 const DEFAULT_VIRTUAL_SEED = 42;
@@ -413,7 +417,7 @@ export class VirtualRuntime implements AsyncDisposable {
    * Castle's DOM snapshot and late-injected stylesheets only become available after
    * React hydration and its scheduled timers have stabilized.
    */
-  async ensureHydrated(): Promise<void> {
+  async ensureHydrated(force = false): Promise<void> {
     if (this.hydrated || !this.session) return;
     const tHydrate = performance.now();
     const warmCache = Boolean(
@@ -421,11 +425,12 @@ export class VirtualRuntime implements AsyncDisposable {
         this.cachedDiscovery?.castlePublicKey &&
         this.cachedDiscovery?.bearerToken,
     );
-    if (warmCache) {
-      await this.settleHydration(this.session, 2, 250);
-    } else {
-      await this.settleHydration(this.session, 6, 350);
+    if (warmCache && !force) {
+      logTiming("boot.settleHydration", tHydrate, "skipped (warm cache)");
+      this.hydrated = true;
+      return;
     }
+    await this.settleHydration(this.session, 6, 350);
     logTiming("boot.settleHydration", tHydrate, `warm=${warmCache}`);
     this.hydrated = true;
   }
