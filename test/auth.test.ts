@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
 import type { XApiCatalog } from "../src/discovery/catalog.ts";
 import { decodeJetfuelResponse, resolveCastleSdk } from "../src/runtime/castle.ts";
+import { discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
 import type { TransportResponse, TwitterTransport } from "../src/types.ts";
 
 function encodeBinary(parts: readonly string[]): Uint8Array {
@@ -160,5 +161,52 @@ describe("resolveCastleSdk lazy chunk discovery", () => {
     const sdk = await resolveCastleSdk(fakeSession);
     expect(sdk?.url).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-99a.js");
     expect(sdk?.body).toContain("createRequestToken");
+  });
+});
+
+describe("tx-id module discovery", () => {
+  test("resolves the JS loader chunk and never returns the HTML document fallback", async () => {
+    const html = '<!doctype html><meta name="twitter-site-verification" content="tok">';
+    const loader = 'const x=()=>import("./c3f960068bd89.js").then(e=>e.default());';
+    const entries = [
+      { url: "https://x.com/", response_body: html },
+      { url: "https://abs.twimg.com/x-web/x-web/assets/startup-dynamic.js", response_body: loader },
+    ];
+    const fakeSession = {
+      network: {
+        log: async () => entries,
+        findScript: async () => entries[0],
+        grep: async (pattern: RegExp | string) => {
+          const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
+          const hits: { url: string; captures: string[]; entry: (typeof entries)[number]; match: string }[] = [];
+          for (const entry of entries) {
+            const m = re.exec(entry.response_body);
+            if (m) hits.push({ url: entry.url, captures: m.slice(1), entry, match: m[0] });
+          }
+          return hits;
+        },
+      },
+      eval: async () => null,
+    } as unknown as Parameters<typeof discoverTxIdModuleUrl>[0];
+
+    await expect(discoverTxIdModuleUrl(fakeSession)).resolves.toBe(
+      "https://abs.twimg.com/x-web/x-web/assets/c3f960068bd89.js",
+    );
+
+    const htmlOnlySession = {
+      network: {
+        log: async () => [entries[0]],
+        findScript: async () => entries[0],
+        grep: async (pattern: RegExp | string) => {
+          const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
+          const m = re.exec(html!);
+          return m ? [{ url: entries[0]!.url, captures: m.slice(1), entry: entries[0], match: m[0] }] : [];
+        },
+      },
+      eval: async () => null,
+    } as unknown as Parameters<typeof discoverTxIdModuleUrl>[0];
+    await expect(discoverTxIdModuleUrl(htmlOnlySession)).rejects.toThrow(
+      /Adaptive resolution failed for txIdModule/,
+    );
   });
 });

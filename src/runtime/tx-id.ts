@@ -21,8 +21,12 @@ const TX_IMPORT_PATTERN =
 const TX_LOADER_HINT = /x-client-transaction-id|ondemand\.s|transaction-id/i;
 const TX_DIRECT_EVIDENCE = /twitter-site-verification/;
 
+function isJsUrl(url: string): boolean {
+  return /\.js(?:[?#]|$)/i.test(url);
+}
+
 function looksLikeTxChunkSpecifier(spec: string): boolean {
-  if (!/\.js(?:[?#]|$)/i.test(spec)) return false;
+  if (!isJsUrl(spec)) return false;
   return /ondemand|tx|transaction|^[./].*\.js/i.test(spec);
 }
 
@@ -42,21 +46,18 @@ export async function discoverTxIdModuleUrl(
         async tryResolve() {
           const state = await readAdaptiveBootState(session);
           if (!state || state.txIdScriptUrls.length === 0) return null;
-          // Prefer a script URL that contains verification/SVG logic if logged, else first captured.
+          // Prefer a JS script URL that contains verification/SVG logic if logged, else first captured.
           const log = await session.network.log().catch(() => []);
           const byUrl = new Map(log.map((e) => [e.url, e.response_body ?? ""]));
           for (const url of state.txIdScriptUrls) {
+            if (!isJsUrl(url)) continue;
             const body = byUrl.get(url);
-            if (body && TX_DIRECT_EVIDENCE.test(body)) return url;
+            if (body && !/^\s*</.test(body) && TX_DIRECT_EVIDENCE.test(body)) return url;
           }
-          return state.txIdScriptUrls[0] ?? null;
-        },
-      },
-      {
-        name: "direct-verification-script",
-        async tryResolve() {
-          const direct = await session.network.findScript(TX_DIRECT_EVIDENCE);
-          return direct?.url ?? null;
+          for (const url of state.txIdScriptUrls) {
+            if (isJsUrl(url)) return url;
+          }
+          return null;
         },
       },
       {
@@ -65,7 +66,7 @@ export async function discoverTxIdModuleUrl(
           const log = await session.network.log().catch(() => []);
           for (const entry of log) {
             const body = entry.response_body;
-            if (!body || !entry.url.endsWith(".js")) continue;
+            if (!body || !isJsUrl(entry.url) || /^\s*</.test(body)) continue;
             if (!TX_LOADER_HINT.test(body) && !TX_IMPORT_PATTERN.test(body)) continue;
             const { dynamicImports } = extractModuleSpecifiersFromAst(body);
             // Narrow to specifiers appearing near transaction-id / ondemand hints when multiple exist.
@@ -91,10 +92,31 @@ export async function discoverTxIdModuleUrl(
           const hits = await session.network.grep(TX_IMPORT_PATTERN);
           for (const hit of hits) {
             const relPath = hit.captures[0];
-            if (relPath) return new URL(relPath, hit.url).href;
+            if (relPath && isJsUrl(relPath)) return new URL(relPath, hit.url).href;
           }
-          const direct = await session.network.findScript(/twitter-site-verification|r-2rnpeo/);
-          return direct?.url ?? null;
+          return null;
+        },
+      },
+      {
+        name: "direct-verification-script",
+        async tryResolve() {
+          const hits = await session.network.grep(TX_DIRECT_EVIDENCE);
+          for (const hit of hits) {
+            const body = hit.entry.response_body ?? "";
+            if (!isJsUrl(hit.url) || /^\s*</.test(body)) continue;
+            // Loader chunks embed the tx-id factory import; prefer extracting that module directly.
+            const { dynamicImports } = extractModuleSpecifiersFromAst(body);
+            for (const spec of dynamicImports) {
+              if (!isJsUrl(spec)) continue;
+              const idx = body.indexOf(spec);
+              const windowSlice =
+                idx >= 0 ? body.slice(Math.max(0, idx - 320), idx + spec.length + 320) : body;
+              if (/\.default\s*\(\s*\)/.test(windowSlice)) {
+                return new URL(spec, hit.url).href;
+              }
+            }
+          }
+          return null;
         },
       },
     ],
@@ -193,6 +215,12 @@ export async function createTxIdGenerator(
   }
 
   const moduleUrl = await discoverTxIdModuleUrl(session, options);
+  if (!isJsUrl(moduleUrl)) {
+    throw new TwitterError(
+      `Resolved transaction-id module is not a JavaScript chunk: ${moduleUrl}`,
+      "TX_ID_MODULE_NOT_FOUND",
+    );
+  }
   const handle: JsHandle = await session.importModule(moduleUrl, { invokeFactory: true });
   // Prime cached keyframe/verification closures before SPA hydration removes the SVGs.
   await handle.callAsync<string>("call", [null, "/", "GET"]);

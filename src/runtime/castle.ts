@@ -525,7 +525,9 @@ export async function loginWithCastleJetfuel(input: {
   await session.clock.advance(180);
 
   const mintCastleToken = async (): Promise<string> => {
-    await session.clock.advance(420);
+    // Do NOT advance the virtual clock here. Castle's `createRequestToken` is bound to
+    // the current document timeline; advancing it makes X reject `begin_login` with
+    // the misleading "We've temporarily limited your login" error.
     return sdk.callAsync<string>("createRequestToken");
   };
 
