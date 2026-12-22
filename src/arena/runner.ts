@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { VirtualRpcTransport } from "@drktgh/virtual";
 import { TwitterClient } from "../client.ts";
+import { createSharedVirtualTransport } from "../runtime/session.ts";
 import type { XApiCatalog } from "../discovery/catalog.ts";
 import { TwitterApiError } from "../errors.ts";
 import type { ViewerStanding } from "../namespaces/authority.ts";
@@ -127,6 +129,8 @@ export interface RunArenaOptions {
   readonly readOnly?: boolean;
   readonly dryRun?: boolean;
   readonly freeAccountsOnly?: boolean;
+  /** Optional shared `@drktgh/virtual` bridge transport reused across all live Arena slots. */
+  readonly virtualTransport?: VirtualRpcTransport;
 }
 
 function unquoteEnvValue(raw: string): string {
@@ -215,92 +219,120 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   const closeClients: TwitterClient[] = [];
   const loginErrors: Array<{ readonly slot: ArenaSlot; readonly username: string; readonly error: string }> = [];
 
-  try {
-    for (const acc of options.accounts) {
-      let baseClient: TwitterClient;
-      const wrapTransport = (t: TwitterTransport): TwitterTransport =>
-        wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard);
-      if (acc.transport) {
-        baseClient = new TwitterClient({
-          transport: acc.transport,
-          transportWrapper: wrapTransport,
-          ...(options.catalog ? { catalog: options.catalog } : {}),
-        });
-      } else {
-        baseClient = new TwitterClient({
-          cacheDir: ".cache",
-          transportWrapper: wrapTransport,
-          ...(options.catalog ? { catalog: options.catalog } : {}),
-        });
-        const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
-        if (!dryRun) {
-          try {
-            if (existsSync(sessionFile)) {
-              await baseClient.login({ sessionPath: sessionFile });
-            } else if (acc.authToken) {
-              await baseClient.login({
-                authToken: acc.authToken,
-                ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
-              });
-              mkdirSync(dirname(sessionFile), { recursive: true });
-              await baseClient.saveSession(sessionFile);
-            } else if (acc.password) {
-              await baseClient.login({ username: acc.username, password: acc.password });
-              mkdirSync(dirname(sessionFile), { recursive: true });
-              await baseClient.saveSession(sessionFile);
-              if (options.accounts.length > 1) {
-                await sleep(3_000);
-              }
-            }
-          } catch (err) {
-            loginErrors.push({
-              slot: acc.slot,
-              username: acc.username,
-              error: err instanceof Error ? err.message : String(err),
-            });
-            await baseClient.close().catch(() => undefined);
-            continue;
-          }
-        }
-      }
-      closeClients.push(baseClient);
+  const needsSharedBridge = !dryRun && !options.virtualTransport && options.accounts.some((acc) => !acc.transport);
+  const sharedBridge: VirtualRpcTransport | undefined =
+    options.virtualTransport ?? (needsSharedBridge ? createSharedVirtualTransport() : undefined);
+  const ownsSharedBridge = needsSharedBridge && !options.virtualTransport;
 
-      let standing: ViewerStanding | null = null;
-      let userId = "";
-      let isPremium = false;
-      let isProtected = false;
+  const isPasswordLogin = (acc: ArenaAccountConfig): boolean => {
+    if (acc.transport || dryRun) return false;
+    const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
+    return !existsSync(sessionFile) && !acc.authToken && Boolean(acc.password);
+  };
 
+  const bootAccount = async (acc: ArenaAccountConfig): Promise<void> => {
+    let baseClient: TwitterClient;
+    const wrapTransport = (t: TwitterTransport): TwitterTransport =>
+      wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard);
+    if (acc.transport) {
+      baseClient = new TwitterClient({
+        transport: acc.transport,
+        transportWrapper: wrapTransport,
+        ...(options.catalog ? { catalog: options.catalog } : {}),
+      });
+    } else {
+      baseClient = new TwitterClient({
+        cacheDir: ".cache",
+        ...(sharedBridge ? { virtualTransport: sharedBridge } : {}),
+        transportWrapper: wrapTransport,
+        ...(options.catalog ? { catalog: options.catalog } : {}),
+      });
+      const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
       if (!dryRun) {
         try {
-          standing = await baseClient.authority.viewer();
-          userId = standing.userId ?? "";
-          isPremium = standing.entitlements.isAnyPremiumSubscriber;
-          isProtected = standing.isProtected;
-        } catch {
-          // Fallback to users.getByUsername if viewerQuery fails in limited fixtures.
-          try {
-            const u = await baseClient.users.getByUsername(acc.username);
-            userId = u?.id ?? "";
-            isProtected = u?.protected === true;
-          } catch {
-            userId = "";
+          if (existsSync(sessionFile)) {
+            await baseClient.login({ sessionPath: sessionFile });
+          } else if (acc.authToken) {
+            await baseClient.login({
+              authToken: acc.authToken,
+              ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
+            });
+            mkdirSync(dirname(sessionFile), { recursive: true });
+            await baseClient.saveSession(sessionFile);
+          } else if (acc.password) {
+            await baseClient.login({ username: acc.username, password: acc.password });
+            mkdirSync(dirname(sessionFile), { recursive: true });
+            await baseClient.saveSession(sessionFile);
+            if (options.accounts.length > 1) {
+              await sleep(3_000);
+            }
           }
+        } catch (err) {
+          loginErrors.push({
+            slot: acc.slot,
+            username: acc.username,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await baseClient.close().catch(() => undefined);
+          return;
         }
       }
+    }
+    closeClients.push(baseClient);
 
-      if (userId) {
-        guard.registerMember(userId, acc.username);
+    let standing: ViewerStanding | null = null;
+    let userId = "";
+    let isPremium = false;
+    let isProtected = false;
+
+    if (!dryRun) {
+      try {
+        standing = await baseClient.authority.viewer();
+        userId = standing.userId ?? "";
+        isPremium = standing.entitlements.isAnyPremiumSubscriber;
+        isProtected = standing.isProtected;
+      } catch {
+        // Fallback to users.getByUsername if viewerQuery fails in limited fixtures.
+        try {
+          const u = await baseClient.users.getByUsername(acc.username);
+          userId = u?.id ?? "";
+          isProtected = u?.protected === true;
+        } catch {
+          userId = "";
+        }
       }
+    }
 
-      handles[acc.slot] = {
-        slot: acc.slot,
-        username: acc.username,
-        userId,
-        client: baseClient,
-        standing,
-        isPremium,
-        isProtected,
-      };
+    if (userId) {
+      guard.registerMember(userId, acc.username);
+    }
+
+    handles[acc.slot] = {
+      slot: acc.slot,
+      username: acc.username,
+      userId,
+      client: baseClient,
+      standing,
+      isPremium,
+      isProtected,
+    };
+  };
+
+  try {
+    // Boot the first account to warm the shared bridge's V8 bytecode cache,
+    // SharedImmutableCache, TLS/H2 pool, and runtime-discovery.json, then boot
+    // remaining non-password accounts concurrently while keeping password logins paced.
+    const [firstAccount, ...restAccounts] = options.accounts;
+    if (firstAccount) {
+      await bootAccount(firstAccount);
+    }
+    const fastRest = restAccounts.filter((acc) => !isPasswordLogin(acc));
+    const passwordRest = restAccounts.filter((acc) => isPasswordLogin(acc));
+    if (fastRest.length > 0) {
+      await Promise.all(fastRest.map((acc) => bootAccount(acc)));
+    }
+    for (const acc of passwordRest) {
+      await bootAccount(acc);
     }
 
     const allHandles = Object.values(handles).filter((h): h is ArenaAccountHandle => Boolean(h));
@@ -455,8 +487,9 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
     }
     return report;
   } finally {
-    for (const client of closeClients) {
-      await client.close().catch(() => undefined);
+    await Promise.allSettled(closeClients.map((client) => client.close()));
+    if (ownsSharedBridge) {
+      sharedBridge?.dispose?.();
     }
   }
 }
