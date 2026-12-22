@@ -1,6 +1,10 @@
 export {
   ADAPTIVE_BOOT_INIT_SCRIPT,
+  captureNetworkSnapshot,
+  detectEntryUrlFromSnapshot,
   extractModuleSpecifiersFromAst,
+  loadRuntimeDiscoveryCache,
+  saveRuntimeDiscoveryCache,
   installAdaptiveBootHooks,
   readAdaptiveBootState,
   resolveWithStrategies,
@@ -10,6 +14,9 @@ export {
   type AdaptiveDiagnosticHandler,
   type CapabilityResolution,
   type CapabilityStrategy,
+  type NetworkLogSnapshot,
+  type RuntimeDiscoveryCacheEntry,
+  type SnapshotGrepHit,
 } from "./adaptive.ts";
 export {
   decodeJetfuelResponse,

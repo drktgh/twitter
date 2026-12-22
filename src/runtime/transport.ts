@@ -265,8 +265,11 @@ export class VirtualTwitterTransport implements TwitterTransport {
       }
     }
 
+    const setCookieHeader = result.headers["set-cookie"] ?? "";
+    const touchesSessionCookie =
+      /(?:^|[;,\s])(?:ct0|auth_token|gt|twid|guest_id|kdt|att)=/i.test(setCookieHeader);
     const shouldSyncCookies =
-      Boolean(result.headers["set-cookie"]) ||
+      touchesSessionCookie ||
       req.url.includes("/guest/activate") ||
       req.url.includes("/account/") ||
       req.url.includes("/logout");

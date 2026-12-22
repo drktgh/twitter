@@ -18,7 +18,14 @@ import {
   type ResolvedClientIdentity,
   type TlsTransportPreference,
 } from "./identities.ts";
-import { installAdaptiveBootHooks, readAdaptiveBootState } from "./adaptive.ts";
+import {
+  captureNetworkSnapshot,
+  detectEntryUrlFromSnapshot,
+  installAdaptiveBootHooks,
+  loadRuntimeDiscoveryCache,
+  readAdaptiveBootState,
+  saveRuntimeDiscoveryCache,
+} from "./adaptive.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
 const DEFAULT_BLOCKED_BOOT_PATTERNS = [
@@ -29,6 +36,13 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://analytics.x.com/*",
   "*://analytics.twitter.com/*",
   "*://www.google-analytics.com/*",
+  "*://*.twimg.com/*.css*",
+  "*://*.twimg.com/*.woff*",
+  "*://*.twimg.com/*.png*",
+  "*://*.twimg.com/*.jpg*",
+  "*://*.twimg.com/*.jpeg*",
+  "*://*.twimg.com/*.webp*",
+  "*://*.twimg.com/*.ico*",
 ] as const;
 
 export function normalizeClientLanguage(locale: string): string {
@@ -207,18 +221,20 @@ export class VirtualRuntime implements AsyncDisposable {
       profileOverrides,
     });
 
+    const rulesToAdd: NetworkRule[] = [];
     if (this.options.blockHeavyAssets !== false) {
       for (const pattern of DEFAULT_BLOCKED_BOOT_PATTERNS) {
-        await session.network.addRule({
+        rulesToAdd.push({
           url_pattern: pattern,
           action: { kind: "block", reason: "boot-heavy-asset" },
         });
       }
     }
     if (this.options.networkRules) {
-      for (const rule of this.options.networkRules) {
-        await session.network.addRule(rule);
-      }
+      rulesToAdd.push(...this.options.networkRules);
+    }
+    if (rulesToAdd.length > 0) {
+      await Promise.all(rulesToAdd.map((rule) => session.network.addRule(rule)));
     }
 
     if (initialState) {
@@ -227,16 +243,43 @@ export class VirtualRuntime implements AsyncDisposable {
 
     await installAdaptiveBootHooks(session);
     await session.goto(identity.origin);
-    const tx = await createTxIdGenerator(session);
+    const bootSnapshot = await captureNetworkSnapshot(session);
+    const entryUrl = detectEntryUrlFromSnapshot(bootSnapshot);
+    const cachedDiscovery =
+      this.options.cacheDir && entryUrl
+        ? loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl)
+        : null;
+
+    const tx = await createTxIdGenerator(session, {
+      snapshot: bootSnapshot,
+      ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
+    });
     await this.settleHydration(session);
 
-    const [adaptive, bearerHits, guestHits] = await Promise.all([
-      readAdaptiveBootState(session),
-      session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
-      session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
-    ]);
-    this.bearerToken = adaptive?.bearerToken ?? bearerHits[0]?.captures[0] ?? this.bearerToken;
-    this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
+    if (cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath) {
+      this.bearerToken = cachedDiscovery.bearerToken;
+      this.guestActivatePath = cachedDiscovery.guestActivatePath;
+    } else {
+      const [adaptive, postSnapshot] = await Promise.all([
+        readAdaptiveBootState(session),
+        captureNetworkSnapshot(session),
+      ]);
+      const [bearerHits, guestHits] = await Promise.all([
+        postSnapshot.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
+        postSnapshot.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
+      ]);
+      this.bearerToken = adaptive?.bearerToken ?? bearerHits[0]?.captures[0] ?? this.bearerToken;
+      this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
+    }
+
+    if (this.options.cacheDir && entryUrl) {
+      saveRuntimeDiscoveryCache(this.options.cacheDir, {
+        entryUrl,
+        txModuleUrl: tx.moduleUrl,
+        ...(this.bearerToken ? { bearerToken: this.bearerToken } : {}),
+        guestActivatePath: this.guestActivatePath,
+      });
+    }
 
     this.session = session;
     this.tx = tx;
@@ -244,10 +287,21 @@ export class VirtualRuntime implements AsyncDisposable {
     return { session, tx };
   }
 
-  /** Advance hydration timers cleanly so lazy chunks and initial state finish booting. */
-  async settleHydration(session: VirtualSession, maxSteps = 12): Promise<void> {
+  /**
+   * Advance hydration timers cleanly and exit early once X's initial state or
+   * runtime-observed Bearer token has hydrated (avoiding unnecessary timer ticks).
+   */
+  async settleHydration(session: VirtualSession, maxSteps = 6): Promise<void> {
     for (let i = 0; i < maxSteps; i += 1) {
       await session.clock.advance(120);
+      if (i >= 1) {
+        const hydrated = await session
+          .eval<boolean>(
+            "Boolean(window.__INITIAL_DATA__?.featureSwitchPayload || globalThis.__xAdaptive?.bearerToken)",
+          )
+          .catch(() => false);
+        if (hydrated) break;
+      }
     }
   }
 

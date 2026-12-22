@@ -1,11 +1,13 @@
 import type { CookieRecord, JsHandle, StorageState, VirtualSession } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
 import {
+  captureNetworkSnapshot,
   extractModuleSpecifiersFromAst,
   readAdaptiveBootState,
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
   type AdaptiveDiagnosticHandler,
+  type NetworkLogSnapshot,
 } from "./adaptive.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
 import { normalizeClientLanguage } from "./session.ts";
@@ -262,8 +264,12 @@ function isVerifiedCastleBody(body: string | null | undefined): body is string {
  */
 export async function resolveCastleSdk(
   session: VirtualSession,
-  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+  options?: {
+    readonly onDiagnostic?: AdaptiveDiagnosticHandler;
+    readonly snapshot?: NetworkLogSnapshot;
+  },
 ): Promise<{ readonly url: string; readonly body: string } | null> {
+  const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
   try {
     const resolution = await resolveWithStrategies<{ readonly url: string; readonly body: string }>(
       "castleSdk",
@@ -273,10 +279,8 @@ export async function resolveCastleSdk(
           async tryResolve() {
             const state = await readAdaptiveBootState(session);
             if (!state || state.castleScriptUrls.length === 0) return null;
-            const entries = await session.network.log().catch(() => []);
-            const byUrl = new Map(entries.map((e) => [e.url, e.response_body ?? ""]));
             for (const url of state.castleScriptUrls) {
-              const cached = byUrl.get(url);
+              const cached = snapshot.byUrl.get(url);
               if (isVerifiedCastleBody(cached)) return { url, body: cached };
               const fetched = await fetchCastleChunk(session, url).catch(() => null);
               if (isVerifiedCastleBody(fetched)) return { url, body: fetched };
@@ -287,7 +291,7 @@ export async function resolveCastleSdk(
         {
           name: "direct-script",
           async tryResolve() {
-            const direct = await session.network.findScript(CASTLE_SDK_DISCOVERY_PATTERN);
+            const direct = await snapshot.findScript(CASTLE_SDK_DISCOVERY_PATTERN);
             const directBody = direct?.response_body;
             if (direct && isVerifiedCastleBody(directBody)) {
               return { url: direct.url, body: directBody };
@@ -298,9 +302,8 @@ export async function resolveCastleSdk(
         {
           name: "ast-lazy-import",
           async tryResolve() {
-            const entries = await session.network.log().catch(() => []);
             const candidateUrls = new Set<string>();
-            for (const entry of entries) {
+            for (const entry of snapshot.entries) {
               const entryBody = entry.response_body;
               if (!entryBody || !entryBody.includes("responsive_web_castle_public_key")) continue;
               const { dynamicImports } = extractModuleSpecifiersFromAst(entryBody);
@@ -328,8 +331,7 @@ export async function resolveCastleSdk(
         {
           name: "regex-lazy-import",
           async tryResolve() {
-            const entries = await session.network.log().catch(() => []);
-            for (const entry of entries) {
+            for (const entry of snapshot.entries) {
               const entryBody = entry.response_body;
               if (!entryBody) continue;
               const match = CASTLE_LAZY_IMPORT_PATTERN.exec(entryBody);
@@ -374,15 +376,19 @@ export async function importCastleHandle(
 
 export async function discoverCastleAndAuth(
   session: VirtualSession,
-  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+  options?: {
+    readonly onDiagnostic?: AdaptiveDiagnosticHandler;
+    readonly snapshot?: NetworkLogSnapshot;
+  },
 ): Promise<CastleDiscovery> {
+  const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
   const [sdkScript, pkHits, bearerHits, guestHits, jfHits, overridePk, domPk, adaptive] =
     await Promise.all([
-      resolveCastleSdk(session, options),
-      session.network.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
-      session.network.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
-      session.network.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
-      session.network.grep(/x-jf-v[`'"\s:=]+[`'"](JP-\d+)[`'"]/i),
+      resolveCastleSdk(session, { ...options, snapshot }),
+      snapshot.grep(/responsive_web_castle_public_key\s*:\s*[`'"](pk_[A-Za-z0-9]+)[`'"]/i),
+      snapshot.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
+      snapshot.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
+      snapshot.grep(/x-jf-v[`'"\s:=]+[`'"](JP-\d+)[`'"]/i),
       session.eval<string | null>(
         "window.__INITIAL_DATA__?.featureSwitchPayload?.features?.responsive_web_castle_public_key ?? null",
       ),
@@ -484,22 +490,28 @@ export async function loginWithCastleJetfuel(input: {
   readonly locale: string;
 }): Promise<CastleLoginResult> {
   const { session, tx } = input;
-  const discovery = await discoverCastleAndAuth(session);
+  const [discovery, initialCookies] = await Promise.all([
+    discoverCastleAndAuth(session),
+    session.debug.cookies() as Promise<readonly CookieRecord[]>,
+  ]);
   const clientLang = normalizeClientLanguage(input.locale);
 
-  // Warm live `x.com` HTML response if document came from disk cache so `__cf_bm` and `guest_id` match.
-  const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
-  if (!initialCookies.some((c) => c.name === "guest_id")) {
-    await session.evalAsync(
-      `async () => {
-        await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
-      }`,
-      [],
-      { maxWaitMs: 15_000 },
-    );
-  }
+  // Run Castle SDK import in parallel with live `x.com` cookie warm-up when `guest_id` is absent.
+  const warmGuestPromise = initialCookies.some((c) => c.name === "guest_id")
+    ? Promise.resolve()
+    : session.evalAsync(
+        `async () => {
+          await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+        }`,
+        [],
+        { maxWaitMs: 15_000 },
+      );
 
-  await using sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+  const [sdk] = await Promise.all([
+    importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody),
+    warmGuestPromise,
+  ]);
+  await using _sdkGuard: JsHandle = sdk;
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
   // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.

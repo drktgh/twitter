@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import type { VirtualSession } from "@drktgh/virtual";
 import { parseSync } from "oxc-parser";
@@ -626,12 +627,16 @@ function normalizeChunkRef(spec: string, dir: string): string | null {
  * re-exports, and dynamic `import()`) plus manifest/URL fallbacks. Supports both root-level
  * and `assets/`-prefixed chunk layouts.
  */
-export function extractChunkRefs(source: string, file = ""): string[] {
+export function extractChunkRefs(
+  source: string,
+  file = "",
+  preparsedAst?: unknown,
+): string[] {
   const found = new Set<string>();
   const rawDir = file ? posix.dirname(file.replace(/^\/+/, "")) : "";
   const dir = rawDir === "." ? "" : rawDir;
 
-  const { staticImports, dynamicImports } = extractModuleSpecifiersFromAst(source);
+  const { staticImports, dynamicImports } = extractModuleSpecifiersFromAst(source, preparsedAst);
   for (const spec of [...staticImports, ...dynamicImports]) {
     const norm = normalizeChunkRef(spec, dir);
     if (norm) found.add(norm);
@@ -664,6 +669,7 @@ export function extractChunkRefs(source: string, file = ""): string[] {
 export function extractOperationArgsFromSource(
   source: string,
   operationName: string,
+  preparsedAst?: unknown,
 ): {
   readonly variables: readonly string[];
   readonly providedVariables: readonly string[];
@@ -673,11 +679,13 @@ export function extractOperationArgsFromSource(
   const provided = new Set<string>();
   const reqMap = new Map<string, RequiredArgumentDef>();
 
-  let ast: unknown;
-  try {
-    ast = parseSync("operation-chunk.js", source, { sourceType: "module" }).program;
-  } catch {
-    return { variables: [], providedVariables: [], requiredArguments: [] };
+  let ast: unknown = preparsedAst;
+  if (!ast) {
+    try {
+      ast = parseSync("operation-chunk.js", source, { sourceType: "module" }).program;
+    } catch {
+      return { variables: [], providedVariables: [], requiredArguments: [] };
+    }
   }
 
   let matched = false;
@@ -759,15 +767,20 @@ function parseMetaObjectInto(
  * (`forcePost`, `keepalive`, `asLoggedInAccount`, `getSendVariables`, static `headers`)
  * keyed by nearby referenced Relay operation name.
  */
-export function extractCallSiteMetadata(source: string): Record<string, OperationMetadata> {
+export function extractCallSiteMetadata(
+  source: string,
+  preparsedAst?: unknown,
+): Record<string, OperationMetadata> {
   if (!source.includes("networkCacheConfig") && !source.includes("cacheConfig")) {
     return {};
   }
-  let ast: unknown;
-  try {
-    ast = parseSync("callsite.js", source, { sourceType: "module" }).program;
-  } catch {
-    return {};
+  let ast: unknown = preparsedAst;
+  if (!ast) {
+    try {
+      ast = parseSync("callsite.js", source, { sourceType: "module" }).program;
+    } catch {
+      return {};
+    }
   }
 
   const out: Record<
@@ -858,16 +871,19 @@ function defaultRestHeaders(): RequestHeaderTemplate[] {
 export function parseRelayOperations(
   source: string,
   chunk: string,
+  preparsedAst?: unknown,
 ): DiscoveredGraphQLOperation[] {
   if (!source.includes("operationKind") || !source.includes("params")) {
     return [];
   }
 
-  let ast: unknown;
-  try {
-    ast = parseSync(chunk, source, { sourceType: "module" }).program;
-  } catch {
-    return [];
+  let ast: unknown = preparsedAst;
+  if (!ast) {
+    try {
+      ast = parseSync(chunk, source, { sourceType: "module" }).program;
+    } catch {
+      return [];
+    }
   }
 
   const byName = new Map<string, DiscoveredGraphQLOperation>();
@@ -1885,6 +1901,8 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   }
 
   const bundlesDir = cacheDir ? join(cacheDir, "api-bundles") : undefined;
+  const createdDirs = new Set<string>();
+  const pendingWrites: Promise<void>[] = [];
   const readChunk = async (relChunk: string): Promise<string | null> => {
     const clean = relChunk.replace(/^\/+/, "");
     const localPath = bundlesDir ? join(bundlesDir, clean) : null;
@@ -1901,8 +1919,12 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       text = await resp.text();
     }
     if (text && localPath) {
-      mkdirSync(dirname(localPath), { recursive: true });
-      writeFileSync(localPath, text);
+      const dir = dirname(localPath);
+      if (!createdDirs.has(dir)) {
+        mkdirSync(dir, { recursive: true });
+        createdDirs.add(dir);
+      }
+      pendingWrites.push(writeFile(localPath, text).catch(() => {}));
     }
     return text;
   };
@@ -1956,8 +1978,20 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
         providerChunks.set(chunk, src);
       }
 
-      if (src.includes("networkCacheConfig") || src.includes("cacheConfig")) {
-        for (const [opName, meta] of Object.entries(extractCallSiteMetadata(src))) {
+      const hasCallSite = src.includes("networkCacheConfig") || src.includes("cacheConfig");
+      const hasRelayOps = src.includes("operationKind") && src.includes("params");
+      const hasModules = src.includes("import") || src.includes("export");
+      let chunkAst: unknown;
+      if (hasCallSite || hasRelayOps || hasModules) {
+        try {
+          chunkAst = parseSync(chunk, src, { sourceType: "module" }).program;
+        } catch {
+          chunkAst = undefined;
+        }
+      }
+
+      if (hasCallSite) {
+        for (const [opName, meta] of Object.entries(extractCallSiteMetadata(src, chunkAst))) {
           const prev = callSiteMeta.get(opName);
           if (!prev) {
             callSiteMeta.set(opName, meta);
@@ -1973,8 +2007,10 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
         }
       }
 
-      for (const op of parseRelayOperations(src, chunk)) {
-        operations.set(op.name, op);
+      if (hasRelayOps) {
+        for (const op of parseRelayOperations(src, chunk, chunkAst)) {
+          operations.set(op.name, op);
+        }
       }
       for (const ep of parseRestEndpoints(src, chunk)) {
         const prev = restEndpoints.get(ep.path);
@@ -1993,7 +2029,7 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
           });
         }
       }
-      for (const ref of extractChunkRefs(src, chunk)) {
+      for (const ref of extractChunkRefs(src, chunk, chunkAst)) {
         if (!seen.has(ref) && seen.size < MAX_CHUNKS) {
           seen.add(ref);
           queue.push(ref);
@@ -2003,6 +2039,9 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (pendingWrites.length > 0) {
+    await Promise.all(pendingWrites);
+  }
 
   const providers = extractProviderBindings(providerChunks);
 

@@ -1,10 +1,12 @@
 import type { JsHandle, VirtualSession } from "@drktgh/virtual";
 import { TwitterError } from "../errors.ts";
 import {
+  captureNetworkSnapshot,
   extractModuleSpecifiersFromAst,
   readAdaptiveBootState,
   resolveWithStrategies,
   type AdaptiveDiagnosticHandler,
+  type NetworkLogSnapshot,
 } from "./adaptive.ts";
 
 /** Live `x-client-transaction-id` generator backed by X's dynamically loaded module. */
@@ -36,8 +38,12 @@ function looksLikeTxChunkSpecifier(spec: string): boolean {
  */
 export async function discoverTxIdModuleUrl(
   session: VirtualSession,
-  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+  options?: {
+    readonly onDiagnostic?: AdaptiveDiagnosticHandler;
+    readonly snapshot?: NetworkLogSnapshot;
+  },
 ): Promise<string> {
+  const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
   const resolution = await resolveWithStrategies<string>(
     "txIdModule",
     [
@@ -46,12 +52,9 @@ export async function discoverTxIdModuleUrl(
         async tryResolve() {
           const state = await readAdaptiveBootState(session);
           if (!state || state.txIdScriptUrls.length === 0) return null;
-          // Prefer a JS script URL that contains verification/SVG logic if logged, else first captured.
-          const log = await session.network.log().catch(() => []);
-          const byUrl = new Map(log.map((e) => [e.url, e.response_body ?? ""]));
           for (const url of state.txIdScriptUrls) {
             if (!isJsUrl(url)) continue;
-            const body = byUrl.get(url);
+            const body = snapshot.byUrl.get(url);
             if (body && !/^\s*</.test(body) && TX_DIRECT_EVIDENCE.test(body)) return url;
           }
           for (const url of state.txIdScriptUrls) {
@@ -63,13 +66,11 @@ export async function discoverTxIdModuleUrl(
       {
         name: "ast-dynamic-import",
         async tryResolve() {
-          const log = await session.network.log().catch(() => []);
-          for (const entry of log) {
+          for (const entry of snapshot.entries) {
             const body = entry.response_body;
             if (!body || !isJsUrl(entry.url) || /^\s*</.test(body)) continue;
             if (!TX_LOADER_HINT.test(body) && !TX_IMPORT_PATTERN.test(body)) continue;
             const { dynamicImports } = extractModuleSpecifiersFromAst(body);
-            // Narrow to specifiers appearing near transaction-id / ondemand hints when multiple exist.
             const candidates = dynamicImports.filter(looksLikeTxChunkSpecifier);
             for (const spec of candidates) {
               const idx = body.indexOf(spec);
@@ -89,7 +90,7 @@ export async function discoverTxIdModuleUrl(
       {
         name: "legacy-regex",
         async tryResolve() {
-          const hits = await session.network.grep(TX_IMPORT_PATTERN);
+          const hits = await snapshot.grep(TX_IMPORT_PATTERN);
           for (const hit of hits) {
             const relPath = hit.captures[0];
             if (relPath && isJsUrl(relPath)) return new URL(relPath, hit.url).href;
@@ -100,11 +101,10 @@ export async function discoverTxIdModuleUrl(
       {
         name: "direct-verification-script",
         async tryResolve() {
-          const hits = await session.network.grep(TX_DIRECT_EVIDENCE);
+          const hits = await snapshot.grep(TX_DIRECT_EVIDENCE);
           for (const hit of hits) {
             const body = hit.entry.response_body ?? "";
             if (!isJsUrl(hit.url) || /^\s*</.test(body)) continue;
-            // Loader chunks embed the tx-id factory import; prefer extracting that module directly.
             const { dynamicImports } = extractModuleSpecifiersFromAst(body);
             for (const spec of dynamicImports) {
               if (!isJsUrl(spec)) continue;
@@ -128,7 +128,7 @@ export async function discoverTxIdModuleUrl(
   return resolution.value;
 }
 
-async function ensureVerificationMetaAndSvgs(session: VirtualSession): Promise<number> {
+async function ensureVerificationMetaAndSvgs(session: VirtualSession, snapshot: NetworkLogSnapshot): Promise<number> {
   const adaptive = await readAdaptiveBootState(session);
 
   // Restore <meta name="twitter-site-verification"> if hydration removed or mutated <head>.
@@ -138,7 +138,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession): Promise<n
   if (!hasMeta) {
     let metaContent = adaptive?.verificationMetaContent ?? null;
     if (!metaContent) {
-      const metaHits = await session.network.grep(
+      const metaHits = await snapshot.grep(
         /<meta[^>]*name=["']twitter-site-verification["'][^>]*content=["']([^"']+)["']/i,
       );
       metaContent = metaHits[0]?.captures[0] ?? null;
@@ -172,7 +172,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession): Promise<n
   }
 
   // Fallback: recover exact SSR SVGs from captured HTML responses.
-  const svgHits = await session.network.grep(
+  const svgHits = await snapshot.grep(
     /<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g,
   );
   const byId = new Map<string, string>();
@@ -204,9 +204,14 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession): Promise<n
  */
 export async function createTxIdGenerator(
   session: VirtualSession,
-  options?: { readonly onDiagnostic?: AdaptiveDiagnosticHandler },
+  options?: {
+    readonly onDiagnostic?: AdaptiveDiagnosticHandler;
+    readonly snapshot?: NetworkLogSnapshot;
+    readonly cachedModuleUrl?: string;
+  },
 ): Promise<TxIdGenerator> {
-  const animCount = await ensureVerificationMetaAndSvgs(session);
+  const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
+  const animCount = await ensureVerificationMetaAndSvgs(session, snapshot);
   if (animCount === 0) {
     throw new TwitterError(
       "Cannot initialize transaction-id generator: loading-x-anim-* SVGs are absent",
@@ -214,14 +219,27 @@ export async function createTxIdGenerator(
     );
   }
 
-  const moduleUrl = await discoverTxIdModuleUrl(session, options);
-  if (!isJsUrl(moduleUrl)) {
-    throw new TwitterError(
-      `Resolved transaction-id module is not a JavaScript chunk: ${moduleUrl}`,
-      "TX_ID_MODULE_NOT_FOUND",
-    );
+  let moduleUrl: string | null = null;
+  let handle: JsHandle | null = null;
+  if (options?.cachedModuleUrl && isJsUrl(options.cachedModuleUrl)) {
+    try {
+      handle = await session.importModule(options.cachedModuleUrl, { invokeFactory: true });
+      moduleUrl = options.cachedModuleUrl;
+    } catch {
+      handle = null;
+      moduleUrl = null;
+    }
   }
-  const handle: JsHandle = await session.importModule(moduleUrl, { invokeFactory: true });
+  if (!handle || !moduleUrl) {
+    moduleUrl = await discoverTxIdModuleUrl(session, { ...options, snapshot });
+    if (!isJsUrl(moduleUrl)) {
+      throw new TwitterError(
+        `Resolved transaction-id module is not a JavaScript chunk: ${moduleUrl}`,
+        "TX_ID_MODULE_NOT_FOUND",
+      );
+    }
+    handle = await session.importModule(moduleUrl, { invokeFactory: true });
+  }
   // Prime cached keyframe/verification closures before SPA hydration removes the SVGs.
   await handle.callAsync<string>("call", [null, "/", "GET"]);
 

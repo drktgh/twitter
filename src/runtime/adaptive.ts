@@ -1,4 +1,6 @@
-import type { VirtualSession } from "@drktgh/virtual";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { NetworkLogEntry, VirtualSession } from "@drktgh/virtual";
 import { parseSync } from "oxc-parser";
 import { TwitterError } from "../errors.ts";
 
@@ -294,16 +296,117 @@ function walkAst(root: unknown, visit: (node: AstNode) => void): void {
  * and dynamic `import("...")`) from JS source using `oxc-parser`.
  * Resilient to minifiers, `__vitePreload` wrappers, and async/await rewrites.
  */
-export function extractModuleSpecifiersFromAst(source: string): {
+
+/** In-memory grep hit returned by {@link NetworkLogSnapshot.grep}. */
+export interface SnapshotGrepHit {
+  readonly url: string;
+  readonly match: string;
+  readonly captures: readonly string[];
+  readonly entry: NetworkLogEntry;
+}
+
+/**
+ * Single-fetch in-memory snapshot of `session.network.log()`.
+ * Eliminates repeated multi-MB IPC log transfers across `tx-id`, `castle`, and `session` boot.
+ */
+export interface NetworkLogSnapshot {
+  readonly entries: readonly NetworkLogEntry[];
+  readonly byUrl: ReadonlyMap<string, string>;
+  grep(pattern: RegExp | string): Promise<readonly SnapshotGrepHit[]>;
+  findScript(pattern: RegExp | string): Promise<NetworkLogEntry | null>;
+}
+
+function toRegExp(pattern: RegExp | string): RegExp {
+  return typeof pattern === "string" ? new RegExp(pattern) : pattern;
+}
+
+/**
+ * Capture `session.network.log()` once into local memory so downstream discovery
+ * strategies run zero extra bridge RPCs. Falls back to `session.network.grep/findScript`
+ * only if `log()` is empty (preserving compatibility with minimal mock sessions).
+ */
+export async function captureNetworkSnapshot(
+  session: VirtualSession,
+): Promise<NetworkLogSnapshot> {
+  const entries = await session.network.log().catch(() => [] as NetworkLogEntry[]);
+  const byUrl = new Map<string, string>();
+  for (const e of entries) {
+    if (e.url && typeof e.response_body === "string") {
+      byUrl.set(e.url, e.response_body);
+    }
+  }
+
+  return {
+    entries,
+    byUrl,
+    async grep(pattern: RegExp | string): Promise<readonly SnapshotGrepHit[]> {
+      if (entries.length === 0 && typeof session.network?.grep === "function") {
+        return session.network.grep(pattern);
+      }
+      const re = toRegExp(pattern);
+      const hits: SnapshotGrepHit[] = [];
+      for (const entry of entries) {
+        const body = entry.response_body;
+        if (!body) continue;
+        if (re.global) {
+          re.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(body)) !== null) {
+            hits.push({
+              url: entry.url,
+              match: m[0] ?? "",
+              captures: m.slice(1).map((c) => c ?? ""),
+              entry,
+            });
+            if (m[0] === "") re.lastIndex += 1;
+          }
+        } else {
+          const m = re.exec(body);
+          if (m) {
+            hits.push({
+              url: entry.url,
+              match: m[0] ?? "",
+              captures: m.slice(1).map((c) => c ?? ""),
+              entry,
+            });
+          }
+        }
+      }
+      return hits;
+    },
+    async findScript(pattern: RegExp | string): Promise<NetworkLogEntry | null> {
+      if (entries.length === 0 && typeof session.network?.findScript === "function") {
+        return session.network.findScript(pattern);
+      }
+      const re = toRegExp(pattern);
+      for (const entry of entries) {
+        const body = entry.response_body;
+        if (!body) continue;
+        if (re.global) re.lastIndex = 0;
+        if (re.test(body)) return entry;
+      }
+      return null;
+    },
+  };
+}
+
+export function extractModuleSpecifiersFromAst(
+  source: string,
+  preparsedAst?: unknown,
+): {
   readonly staticImports: readonly string[];
   readonly dynamicImports: readonly string[];
 } {
   const staticImports = new Set<string>();
   const dynamicImports = new Set<string>();
 
+  if (!preparsedAst && !source.includes("import") && !source.includes("export")) {
+    return { staticImports: [], dynamicImports: [] };
+  }
+
   try {
-    const parsed = parseSync("chunk.js", source, { sourceType: "module" });
-    walkAst(parsed.program, (node) => {
+    const program = preparsedAst ?? parseSync("chunk.js", source, { sourceType: "module" }).program;
+    walkAst(program, (node) => {
       if (
         node.type === "ImportDeclaration" ||
         node.type === "ExportAllDeclaration" ||
@@ -381,4 +484,78 @@ export function rewriteDefaultExportToGlobal(
       .replace(/;\s*$/, "")};`;
   }
   return null;
+}
+
+/** Build-hash-keyed warm-boot cache persisted in `cacheDir/runtime-discovery.json`. */
+export interface RuntimeDiscoveryCacheEntry {
+  readonly entryUrl: string;
+  readonly txModuleUrl?: string;
+  readonly bearerToken?: string;
+  readonly guestActivatePath?: string;
+  readonly castleSdkUrl?: string;
+  readonly castlePublicKey?: string;
+  readonly jfVersion?: string;
+  readonly updatedAt: string;
+}
+
+/** Extract the live `entry-client*.js` URL from a {@link NetworkLogSnapshot} with zero extra RPCs. */
+export function detectEntryUrlFromSnapshot(snapshot: NetworkLogSnapshot): string | null {
+  for (const entry of snapshot.entries) {
+    if (/entry-client[^\s]*\.js(?:[?#]|$)/i.test(entry.url)) {
+      return entry.url;
+    }
+  }
+  return null;
+}
+
+/**
+ * Load cached runtime discovery URLs for `entryUrl`.
+ * Returns `null` automatically whenever X deploys a new `entry-client` hash.
+ */
+export function loadRuntimeDiscoveryCache(
+  cacheDir: string,
+  entryUrl: string,
+): RuntimeDiscoveryCacheEntry | null {
+  const filePath = join(resolve(cacheDir), "runtime-discovery.json");
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<RuntimeDiscoveryCacheEntry>;
+    if (!parsed || parsed.entryUrl !== entryUrl) return null;
+    return {
+      entryUrl: parsed.entryUrl,
+      ...(typeof parsed.txModuleUrl === "string" ? { txModuleUrl: parsed.txModuleUrl } : {}),
+      ...(typeof parsed.bearerToken === "string" ? { bearerToken: parsed.bearerToken } : {}),
+      ...(typeof parsed.guestActivatePath === "string"
+        ? { guestActivatePath: parsed.guestActivatePath }
+        : {}),
+      ...(typeof parsed.castleSdkUrl === "string" ? { castleSdkUrl: parsed.castleSdkUrl } : {}),
+      ...(typeof parsed.castlePublicKey === "string"
+        ? { castlePublicKey: parsed.castlePublicKey }
+        : {}),
+      ...(typeof parsed.jfVersion === "string" ? { jfVersion: parsed.jfVersion } : {}),
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist or merge discovered runtime URLs keyed by the current `entryUrl` build hash. */
+export function saveRuntimeDiscoveryCache(
+  cacheDir: string,
+  patch: Omit<RuntimeDiscoveryCacheEntry, "updatedAt">,
+): void {
+  const filePath = join(resolve(cacheDir), "runtime-discovery.json");
+  const prev = loadRuntimeDiscoveryCache(cacheDir, patch.entryUrl);
+  const next: RuntimeDiscoveryCacheEntry = {
+    ...(prev ?? {}),
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, JSON.stringify(next, null, 2));
+  } catch {
+    // Non-fatal cache write failure
+  }
 }

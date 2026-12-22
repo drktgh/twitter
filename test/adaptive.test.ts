@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import type { VirtualSession } from "@drktgh/virtual";
 import {
@@ -8,13 +11,18 @@ import {
   isStartupBundleSource,
 } from "../src/discovery/catalog.ts";
 import {
+  captureNetworkSnapshot,
+  detectEntryUrlFromSnapshot,
   extractModuleSpecifiersFromAst,
+  loadRuntimeDiscoveryCache,
+  saveRuntimeDiscoveryCache,
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
   type AdaptiveDiagnostic,
 } from "../src/runtime/adaptive.ts";
 import { importCastleHandle, resolveCastleSdk } from "../src/runtime/castle.ts";
-import { discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
+import { createTxIdGenerator, discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
+import { VirtualRuntime } from "../src/runtime/session.ts";
 
 describe("adaptable runtime & AST-first discovery", () => {
   test("resolveWithStrategies emits degradation diagnostics when a fallback rescues resolution", async () => {
@@ -248,4 +256,124 @@ describe("adaptable runtime & AST-first discovery", () => {
     expect(specs.staticImports).toEqual(["./a.js", "./b.js"]);
     expect(specs.dynamicImports).toEqual(["./c.js", "./d.js"]);
   });
+  test("captureNetworkSnapshot invokes session.network.log() only once across multiple searches", async () => {
+    let logCalls = 0;
+    const session = {
+      async eval() {
+        return null;
+      },
+      network: {
+        async log() {
+          logCalls += 1;
+          return [
+            {
+              url: "https://abs.twimg.com/x-web/x-web/startup-1.js",
+              response_body: 'const x=()=>import("./tx-9.js").then(e=>e.default()); const h={"Authorization":"Bearer ' + "A".repeat(48) + '"};',
+            },
+          ];
+        },
+        async grep() {
+          throw new Error("should not call remote grep when snapshot has entries");
+        },
+        async findScript() {
+          throw new Error("should not call remote findScript when snapshot has entries");
+        },
+      },
+    } as unknown as VirtualSession;
+
+    const snapshot = await captureNetworkSnapshot(session);
+    const txUrl = await discoverTxIdModuleUrl(session, { snapshot });
+    const bearerHits = await snapshot.grep(/Authorization["':=\s]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i);
+    expect(txUrl).toBe("https://abs.twimg.com/x-web/x-web/tx-9.js");
+    expect(bearerHits).toHaveLength(1);
+    expect(logCalls).toBe(1);
+  });
+
+  test("VirtualRuntime.settleHydration exits early once hydrated instead of burning all ticks", async () => {
+    let ticks = 0;
+    const session = {
+      clock: {
+        async advance() {
+          ticks += 1;
+        },
+      },
+      async eval() {
+        return ticks >= 2;
+      },
+    } as unknown as VirtualSession;
+
+    const rt = new VirtualRuntime({
+      browser: "chrome-desktop",
+      locale: "en-US",
+      timezone: "UTC",
+      timeoutMs: 5000,
+    });
+    await rt.settleHydration(session, 6);
+    expect(ticks).toBe(2);
+  });
+
+  test("build-hash RuntimeDiscoveryCache hits on matching entryUrl and auto-invalidates on deploy", () => {
+    const dir = mkdtempSync(join(tmpdir(), "twitter-rt-cache-"));
+    try {
+      const entryV1 = "https://abs.twimg.com/x-web/x-web/entry-client-v1.js";
+      const entryV2 = "https://abs.twimg.com/x-web/x-web/entry-client-v2.js";
+
+      saveRuntimeDiscoveryCache(dir, {
+        entryUrl: entryV1,
+        txModuleUrl: "https://abs.twimg.com/x-web/x-web/tx-v1.js",
+        bearerToken: "Bearer " + "B".repeat(48),
+      });
+
+      const hit = loadRuntimeDiscoveryCache(dir, entryV1);
+      expect(hit?.txModuleUrl).toBe("https://abs.twimg.com/x-web/x-web/tx-v1.js");
+      expect(hit?.bearerToken).toContain("Bearer ");
+
+      // Auto-invalidates when X deploys a new entry-client hash
+      expect(loadRuntimeDiscoveryCache(dir, entryV2)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("createTxIdGenerator uses cachedModuleUrl fast-path and skips scanning on hit", async () => {
+    let importedUrl = "";
+    const session = {
+      async eval(expr: string) {
+        if (expr.includes("twitter-site-verification")) return true;
+        if (expr.includes("loading-x-anim-")) return 4;
+        return null;
+      },
+      async importModule(url: string) {
+        importedUrl = url;
+        return {
+          async callAsync() {
+            return "tx-token-123";
+          },
+          async dispose() {},
+        };
+      },
+      network: {
+        async log() {
+          return [{ url: "https://abs.twimg.com/x-web/x-web/entry-client-v1.js", response_body: "" }];
+        },
+        async grep() {
+          throw new Error("should not grep when cachedModuleUrl succeeds");
+        },
+      },
+    } as unknown as VirtualSession;
+
+    const snap = await captureNetworkSnapshot(session);
+    expect(detectEntryUrlFromSnapshot(snap)).toBe(
+      "https://abs.twimg.com/x-web/x-web/entry-client-v1.js",
+    );
+
+    await using tx = await createTxIdGenerator(session, {
+      snapshot: snap,
+      cachedModuleUrl: "https://abs.twimg.com/x-web/x-web/tx-cached.js",
+    });
+    expect(importedUrl).toBe("https://abs.twimg.com/x-web/x-web/tx-cached.js");
+    expect(tx.moduleUrl).toBe("https://abs.twimg.com/x-web/x-web/tx-cached.js");
+    expect(await tx.generate("/", "GET")).toBe("tx-token-123");
+  });
+
 });
