@@ -657,6 +657,7 @@ export class TwitterClient implements AsyncDisposable {
     }
 
     const { session, tx } = await this.runtime.ensureBooted();
+    await this.runtime.ensureHydrated();
     const result = await loginWithCastleJetfuel({
       session,
       tx,

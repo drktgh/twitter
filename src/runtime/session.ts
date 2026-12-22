@@ -118,6 +118,7 @@ export class VirtualRuntime implements AsyncDisposable {
   private csrfToken: string | null = null;
   private guestToken: string | null = null;
   private authenticated = false;
+  private hydrated = false;
   private lastSnapshot: NetworkLogSnapshot | null = null;
   private entryUrl: string | null = null;
   private cachedDiscovery: RuntimeDiscoveryCacheEntry | null = null;
@@ -294,9 +295,6 @@ export class VirtualRuntime implements AsyncDisposable {
     }
 
     logTiming("boot.addRules", tRules, `count=${rulesToAdd.length}`);
-    if (initialState) {
-      await session.importState(initialState);
-    }
 
     const tGoto = performance.now();
     const gotoRes = await session.goto(identity.origin);
@@ -341,15 +339,16 @@ export class VirtualRuntime implements AsyncDisposable {
       ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
     });
     logTiming("boot.createTxId", tTx, `cached=${Boolean(cachedDiscovery?.txModuleUrl)}`);
-    const tHydrate = performance.now();
-    await this.settleHydration(session);
-    logTiming("boot.settleHydration", tHydrate);
 
     const tPost = performance.now();
     if (cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath) {
       this.bearerToken = cachedDiscovery.bearerToken;
       this.guestActivatePath = cachedDiscovery.guestActivatePath;
     } else {
+      const tHydrate = performance.now();
+      await this.settleHydration(session);
+      this.hydrated = true;
+      logTiming("boot.settleHydration", tHydrate);
       const [adaptive, postSnapshot] = await Promise.all([
         readAdaptiveBootState(session),
         refreshNetworkSnapshot(session, snapshot),
@@ -378,6 +377,10 @@ export class VirtualRuntime implements AsyncDisposable {
       this.cachedDiscovery = loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl);
     }
 
+    if (initialState) {
+      await session.importState(initialState);
+    }
+
     this.session = session;
     this.tx = tx;
     await this.syncCookies();
@@ -389,6 +392,14 @@ export class VirtualRuntime implements AsyncDisposable {
    * Castle's DOM snapshot and late-injected stylesheets only become available after
    * React hydration and its scheduled timers have stabilized.
    */
+  async ensureHydrated(): Promise<void> {
+    if (this.hydrated || !this.session) return;
+    const tHydrate = performance.now();
+    await this.settleHydration(this.session);
+    logTiming("boot.settleHydration", tHydrate);
+    this.hydrated = true;
+  }
+
   async settleHydration(session: VirtualSession, maxSteps = 12): Promise<void> {
     const runTimers = async (): Promise<void> => {
       if (typeof session.clock.runAllTimers === "function") {
@@ -675,6 +686,7 @@ export class VirtualRuntime implements AsyncDisposable {
     this.lastSnapshot = null;
     this.entryUrl = null;
     this.cachedDiscovery = null;
+    this.hydrated = false;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
