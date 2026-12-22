@@ -5,6 +5,7 @@ import type {
   ProfileOverrides,
   ResourceLimits,
   StorageState,
+  VirtualRpcTransport,
 } from "@drktgh/virtual";
 import type { ClientIdentityPreset, TlsTransportPreference } from "./runtime/identities.ts";
 import type { RateLimitInfo } from "./errors.ts";
@@ -211,6 +212,10 @@ export interface TwitterClientOptions {
   readonly tlsProfile?: TlsTransportPreference;
   /** Persistent cache directory for HTML/JS assets, catalog, and feature flags. */
   readonly cacheDir?: string;
+  /** Cache successful `2xx` `GET` HTML & script responses in memory inside `@drktgh/virtual`. @defaultValue `true` */
+  readonly cacheResponses?: boolean;
+  /** Optional shared `@drktgh/virtual` RPC transport (reuses V8 bytecode cache, immutable asset cache, and TLS/H2 pools across clients). */
+  readonly virtualTransport?: VirtualRpcTransport;
   /** Optional explicit path to cached `x-apis.json`. Defaults to `<cacheDir>/x-apis.json`. */
   readonly catalogPath?: string;
   /** Optional explicit path to cached `x-feature-flags.json`. */

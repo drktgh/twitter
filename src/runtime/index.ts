@@ -7,6 +7,7 @@ export {
   saveRuntimeDiscoveryCache,
   installAdaptiveBootHooks,
   readAdaptiveBootState,
+  refreshNetworkSnapshot,
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
   type AdaptiveBootState,
@@ -50,6 +51,7 @@ export {
 } from "./identities.ts";
 export {
   VirtualRuntime,
+  createSharedVirtualTransport,
   normalizeClientLanguage,
   resolveDefaultBridgeBinary,
   type VirtualRuntimeOptions,

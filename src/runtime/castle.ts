@@ -4,10 +4,13 @@ import {
   captureNetworkSnapshot,
   extractModuleSpecifiersFromAst,
   readAdaptiveBootState,
+  refreshNetworkSnapshot,
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
+  saveRuntimeDiscoveryCache,
   type AdaptiveDiagnosticHandler,
   type NetworkLogSnapshot,
+  type RuntimeDiscoveryCacheEntry,
 } from "./adaptive.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
 import { normalizeClientLanguage } from "./session.ts";
@@ -381,8 +384,22 @@ export async function discoverCastleAndAuth(
   options?: {
     readonly onDiagnostic?: AdaptiveDiagnosticHandler;
     readonly snapshot?: NetworkLogSnapshot;
+    readonly cachedDiscovery?: RuntimeDiscoveryCacheEntry | null;
+    readonly cacheDir?: string | null;
+    readonly entryUrl?: string | null;
   },
 ): Promise<CastleDiscovery> {
+  const cached = options?.cachedDiscovery;
+  if (cached?.castleSdkUrl && cached?.castlePublicKey && cached?.bearerToken) {
+    return {
+      sdkUrl: cached.castleSdkUrl,
+      publicKey: cached.castlePublicKey,
+      bearerToken: cached.bearerToken,
+      guestActivatePath: cached.guestActivatePath ?? "/1.1/guest/activate.json",
+      jfVersion: cached.jfVersion ?? DEFAULT_JF_VERSION,
+    };
+  }
+
   const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
   const [sdkScript, pkHits, bearerHits, guestHits, jfHits, overridePk, domPk, adaptive] =
     await Promise.all([
@@ -420,7 +437,7 @@ export async function discoverCastleAndAuth(
     );
   }
 
-  return {
+  const discovered: CastleDiscovery = {
     sdkUrl: sdkScript.url,
     sdkBody: sdkScript.body,
     publicKey,
@@ -428,6 +445,19 @@ export async function discoverCastleAndAuth(
     guestActivatePath,
     jfVersion,
   };
+
+  if (options?.cacheDir && options?.entryUrl) {
+    saveRuntimeDiscoveryCache(options.cacheDir, {
+      entryUrl: options.entryUrl,
+      bearerToken: discovered.bearerToken,
+      guestActivatePath: discovered.guestActivatePath,
+      castleSdkUrl: discovered.sdkUrl,
+      castlePublicKey: discovered.publicKey,
+      jfVersion: discovered.jfVersion,
+    });
+  }
+
+  return discovered;
 }
 
 async function fetchJetfuel(
@@ -490,25 +520,113 @@ export async function loginWithCastleJetfuel(input: {
   readonly onChallenge?: AuthChallengeHandler;
   readonly timezone: string;
   readonly locale: string;
+  readonly snapshot?: NetworkLogSnapshot | null;
+  readonly cachedDiscovery?: RuntimeDiscoveryCacheEntry | null;
+  readonly cacheDir?: string | null;
+  readonly entryUrl?: string | null;
 }): Promise<CastleLoginResult> {
   const { session, tx } = input;
   const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const clientLang = normalizeClientLanguage(input.locale);
   const fullLocaleHeader = input.locale.toLowerCase();
+  const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
+  let guestToken = initialCookies.find((c) => c.name === "gt")?.value ?? "";
 
-  // Warm live `x.com` cookies (`guest_id`, `__cf_bm`) before discovering/loading Castle SDK.
-  if (!initialCookies.some((c) => c.name === "guest_id")) {
-    await session.evalAsync(
-      `async () => {
-        await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
-      }`,
-      [],
-      { maxWaitMs: 15_000 },
-    );
+  const usedCachedCastle = Boolean(
+    input.cachedDiscovery?.castleSdkUrl &&
+      input.cachedDiscovery?.castlePublicKey &&
+      input.cachedDiscovery?.bearerToken,
+  );
+
+  let discovery: CastleDiscovery;
+  if (usedCachedCastle) {
+    discovery = await discoverCastleAndAuth(session, {
+      cachedDiscovery: input.cachedDiscovery,
+    });
+    // Warm `guest_id` and activate `gt` concurrently inside one V8 Promise.all
+    // before Castle loads/configures (preserving cookie + timeline invariants).
+    if (needsGuestIdWarmup && !guestToken) {
+      const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
+      const guestTx = await tx.generateForUrl(guestUrl, "POST");
+      const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+        `async (url, auth, txId, lang) => {
+          const [, resp] = await Promise.all([
+            fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null),
+            fetch(url, {
+              method: "POST",
+              credentials: "include",
+              headers: {
+                authorization: auth,
+                "x-client-transaction-id": txId,
+                "x-twitter-active-user": "yes",
+                "x-twitter-client-language": lang,
+              },
+            }),
+          ]);
+          const json = await resp.json().catch(() => ({}));
+          return { status: resp.status, guest_token: json.guest_token };
+        }`,
+        [guestUrl, discovery.bearerToken, guestTx, clientLang],
+        { maxWaitMs: 30_000 },
+      );
+      if (!guestRes.guest_token) {
+        throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
+      }
+      guestToken = guestRes.guest_token;
+      await session.eval(
+        '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
+        [guestToken],
+      );
+    } else if (needsGuestIdWarmup) {
+      await session.evalAsync(
+        `async () => {
+          await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+        }`,
+        [],
+        { maxWaitMs: 15_000 },
+      );
+    }
+  } else {
+    // Run `guest_id` cookie warm-up concurrently with in-memory bundle discovery,
+    // awaiting both before importing/configuring Castle SDK.
+    const warmupPromise = needsGuestIdWarmup
+      ? session.evalAsync(
+          `async () => {
+            await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+          }`,
+          [],
+          { maxWaitMs: 15_000 },
+        )
+      : Promise.resolve(null);
+
+    const [, resolved] = await Promise.all([
+      warmupPromise,
+      discoverCastleAndAuth(session, {
+        ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+        cacheDir: input.cacheDir,
+        entryUrl: input.entryUrl,
+      }),
+    ]);
+    discovery = resolved;
   }
 
-  const discovery = await discoverCastleAndAuth(session);
-  const sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+  let sdk: JsHandle;
+  if (usedCachedCastle) {
+    try {
+      sdk = await importCastleHandle(session, discovery.sdkUrl);
+    } catch {
+      const refreshed = await refreshNetworkSnapshot(session, input.snapshot);
+      discovery = await discoverCastleAndAuth(session, {
+        snapshot: refreshed,
+        cacheDir: input.cacheDir,
+        entryUrl: input.entryUrl,
+      });
+      sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+    }
+  } else {
+    sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+  }
+
   await using _sdkGuard: JsHandle = sdk;
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
@@ -541,8 +659,10 @@ export async function loginWithCastleJetfuel(input: {
     return sdk.callAsync<string>("createRequestToken");
   };
 
-  const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
-  let guestToken = existingCookies.find((c) => c.name === "gt")?.value ?? "";
+  if (!guestToken) {
+    const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+    guestToken = existingCookies.find((c) => c.name === "gt")?.value ?? "";
+  }
   if (!guestToken) {
     const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
     const guestTx = await tx.generateForUrl(guestUrl, "POST");
@@ -575,7 +695,10 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   const baseHeaders = async (url: string, method: "GET" | "POST"): Promise<Record<string, string>> => {
-    const cookiesNow = (await session.debug.cookies()) as readonly CookieRecord[];
+    const [cookiesNow, txId] = await Promise.all([
+      session.debug.cookies() as Promise<readonly CookieRecord[]>,
+      tx.generateForUrl(url, method),
+    ]);
     const ct0Now = cookiesNow.find((c) => c.name === "ct0")?.value;
     return {
       accept: "*/*",
@@ -585,7 +708,7 @@ export async function loginWithCastleJetfuel(input: {
       origin: "https://x.com",
       referer: "https://x.com/",
       timezone: input.timezone,
-      "x-client-transaction-id": await tx.generateForUrl(url, method),
+      "x-client-transaction-id": txId,
       ...(ct0Now ? { "x-csrf-token": ct0Now } : {}),
       "x-guest-token": guestToken,
       "x-jf-client-theme": "light",
@@ -601,17 +724,21 @@ export async function loginWithCastleJetfuel(input: {
   let passkeySessionToken: string | undefined;
   if (landing.actions.some((a) => a.includes("passkey_one_fa")) || landing.status === 200) {
     const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
+    const [passkeyHeaders, passkeyCastleToken] = await Promise.all([
+      baseHeaders(passkeyUrl, "POST"),
+      mintCastleToken(),
+    ]);
     const passkey = await fetchJetfuel(
       session,
       passkeyUrl,
       "POST",
       {
-        ...(await baseHeaders(passkeyUrl, "POST")),
+        ...passkeyHeaders,
         "content-type": "application/x-www-form-urlencoded",
       },
       {
         form_id: "landing",
-        $castle_token: await mintCastleToken(),
+        $castle_token: passkeyCastleToken,
       },
     );
     passkeySessionToken = passkey.uuids[0];
@@ -620,18 +747,22 @@ export async function loginWithCastleJetfuel(input: {
   await session.clock.advance(450);
 
   const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
+  const [beginHeaders, beginCastleToken] = await Promise.all([
+    baseHeaders(beginUrl, "POST"),
+    mintCastleToken(),
+  ]);
   const begin = await fetchJetfuel(
     session,
     beginUrl,
     "POST",
     {
-      ...(await baseHeaders(beginUrl, "POST")),
+      ...beginHeaders,
       "content-type": "application/x-www-form-urlencoded",
     },
     {
       username_or_email: input.username,
       ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
-      $castle_token: await mintCastleToken(),
+      $castle_token: beginCastleToken,
     },
   );
 

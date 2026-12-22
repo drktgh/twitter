@@ -312,6 +312,7 @@ export interface SnapshotGrepHit {
 export interface NetworkLogSnapshot {
   readonly entries: readonly NetworkLogEntry[];
   readonly byUrl: ReadonlyMap<string, string>;
+  readonly maxSeq: number;
   grep(pattern: RegExp | string): Promise<readonly SnapshotGrepHit[]>;
   findScript(pattern: RegExp | string): Promise<NetworkLogEntry | null>;
 }
@@ -320,17 +321,16 @@ function toRegExp(pattern: RegExp | string): RegExp {
   return typeof pattern === "string" ? new RegExp(pattern) : pattern;
 }
 
-/**
- * Capture `session.network.log()` once into local memory so downstream discovery
- * strategies run zero extra bridge RPCs. Falls back to `session.network.grep/findScript`
- * only if `log()` is empty (preserving compatibility with minimal mock sessions).
- */
-export async function captureNetworkSnapshot(
+function buildNetworkSnapshot(
   session: VirtualSession,
-): Promise<NetworkLogSnapshot> {
-  const entries = await session.network.log().catch(() => [] as NetworkLogEntry[]);
+  entries: readonly NetworkLogEntry[],
+): NetworkLogSnapshot {
   const byUrl = new Map<string, string>();
+  let maxSeq = 0;
   for (const e of entries) {
+    if (typeof e.seq === "number" && e.seq > maxSeq) {
+      maxSeq = e.seq;
+    }
     if (e.url && typeof e.response_body === "string") {
       byUrl.set(e.url, e.response_body);
     }
@@ -339,6 +339,7 @@ export async function captureNetworkSnapshot(
   return {
     entries,
     byUrl,
+    maxSeq,
     async grep(pattern: RegExp | string): Promise<readonly SnapshotGrepHit[]> {
       if (entries.length === 0 && typeof session.network?.grep === "function") {
         return session.network.grep(pattern);
@@ -388,6 +389,49 @@ export async function captureNetworkSnapshot(
       return null;
     },
   };
+}
+
+/**
+ * Capture `session.network.log()` once into local memory so downstream discovery
+ * strategies run zero extra bridge RPCs. Falls back to `session.network.grep/findScript`
+ * only if `log()` is empty (preserving compatibility with minimal mock sessions).
+ */
+export async function captureNetworkSnapshot(
+  session: VirtualSession,
+): Promise<NetworkLogSnapshot> {
+  const entries = await session.network.log().catch(() => [] as NetworkLogEntry[]);
+  return buildNetworkSnapshot(session, entries);
+}
+
+/**
+ * Incrementally refresh an existing {@link NetworkLogSnapshot} using `sinceSeq`
+ * so multi-MB earlier response bodies are never re-serialized over stdio IPC.
+ */
+export async function refreshNetworkSnapshot(
+  session: VirtualSession,
+  previous: NetworkLogSnapshot | null | undefined,
+): Promise<NetworkLogSnapshot> {
+  if (!previous) {
+    return captureNetworkSnapshot(session);
+  }
+  const filter = previous.maxSeq > 0 ? { sinceSeq: previous.maxSeq } : undefined;
+  const logFn = session.network.log as (
+    filter?: { readonly sinceSeq?: number; readonly urlPattern?: string; readonly includeBodies?: boolean; readonly limit?: number },
+  ) => Promise<NetworkLogEntry[]>;
+  const delta = await logFn.call(session.network, filter).catch(() => [] as NetworkLogEntry[]);
+  if (delta.length === 0) {
+    return previous;
+  }
+  if (previous.maxSeq > 0) {
+    const fresh = delta.filter(
+      (entry) => typeof entry.seq !== "number" || entry.seq > previous.maxSeq,
+    );
+    if (fresh.length === 0) {
+      return previous;
+    }
+    return buildNetworkSnapshot(session, [...previous.entries, ...fresh]);
+  }
+  return buildNetworkSnapshot(session, delta);
 }
 
 export function extractModuleSpecifiersFromAst(

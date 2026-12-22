@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
+  createRustBridgeTransport,
   createVirtual,
   type BrowserPreset,
   type CookieRecord,
@@ -9,7 +10,9 @@ import {
   type NetworkRule,
   type ProfileOverrides,
   type ResourceLimits,
+  type RustBridgeTransport,
   type StorageState,
+  type VirtualRpcTransport,
   type VirtualSession,
 } from "@drktgh/virtual";
 import { TwitterAuthError } from "../errors.ts";
@@ -23,7 +26,10 @@ import {
   detectEntryUrlFromSnapshot,
   loadRuntimeDiscoveryCache,
   readAdaptiveBootState,
+  refreshNetworkSnapshot,
   saveRuntimeDiscoveryCache,
+  type NetworkLogSnapshot,
+  type RuntimeDiscoveryCacheEntry,
 } from "./adaptive.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
@@ -39,6 +45,15 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
 export function normalizeClientLanguage(locale: string): string {
   const primary = locale.split("-")[0]?.trim().toLowerCase();
   return primary && primary.length > 0 ? primary : "en";
+}
+
+/**
+ * Spawn a reusable `virtual_bridge` transport that can be passed via `virtualTransport`
+ * across multiple {@link VirtualRuntime} / `TwitterClient` instances to share V8 bytecode
+ * cache, cross-session immutable asset cache, and warmed TLS/HTTP2 connection pools.
+ */
+export function createSharedVirtualTransport(bridgeBinaryPath?: string): RustBridgeTransport {
+  return createRustBridgeTransport(bridgeBinaryPath ?? resolveDefaultBridgeBinary());
 }
 
 export function resolveDefaultBridgeBinary(): string | undefined {
@@ -64,7 +79,9 @@ export interface VirtualRuntimeOptions {
   readonly identity?: ResolvedClientIdentity;
   readonly tlsProfile?: TlsTransportPreference;
   readonly cacheDir?: string;
+  readonly cacheResponses?: boolean;
   readonly bridgeBinaryPath?: string;
+  readonly virtualTransport?: VirtualRpcTransport;
   readonly proxyUrl?: string;
   readonly network?: NetworkInterfaceOptions;
   readonly profileOverrides?: ProfileOverrides;
@@ -90,6 +107,9 @@ export class VirtualRuntime implements AsyncDisposable {
   private csrfToken: string | null = null;
   private guestToken: string | null = null;
   private authenticated = false;
+  private lastSnapshot: NetworkLogSnapshot | null = null;
+  private entryUrl: string | null = null;
+  private cachedDiscovery: RuntimeDiscoveryCacheEntry | null = null;
   private readonly options: VirtualRuntimeOptions;
 
   constructor(options: VirtualRuntimeOptions) {
@@ -159,6 +179,22 @@ export class VirtualRuntime implements AsyncDisposable {
     return this.options.bridgeBinaryPath ?? resolveDefaultBridgeBinary() ?? null;
   }
 
+  get networkSnapshot(): NetworkLogSnapshot | null {
+    return this.lastSnapshot;
+  }
+
+  get discoveredEntryUrl(): string | null {
+    return this.entryUrl;
+  }
+
+  get discoveryCache(): RuntimeDiscoveryCacheEntry | null {
+    return this.cachedDiscovery;
+  }
+
+  get cacheDirPath(): string | null {
+    return this.options.cacheDir ?? null;
+  }
+
   /** Clear the cached guest token so the next request re-activates a fresh one. */
   invalidateGuestToken(): void {
     this.guestToken = null;
@@ -201,20 +237,24 @@ export class VirtualRuntime implements AsyncDisposable {
     const identity = this.identity;
     const defaultSeed =
       crypto.getRandomValues(new Uint32Array(1))[0] ?? (Date.now() >>> 0);
-    const session = await createVirtual({
-      browser: this.options.browser,
-      profile: "stealth",
-      origin: identity.origin,
-      defaultNetworkMode: this.options.replayHar ? "replay" : "passthrough",
-      ...(this.options.cacheDir ? { cacheDir: resolve(this.options.cacheDir) } : {}),
-      ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
-      ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
-      network,
-      seed: this.options.seed ?? defaultSeed,
-      clockStartMs: Date.now(),
-      limits,
-      profileOverrides,
-    });
+    const session = await createVirtual(
+      {
+        browser: this.options.browser,
+        profile: "stealth",
+        origin: identity.origin,
+        defaultNetworkMode: this.options.replayHar ? "replay" : "passthrough",
+        cacheResponses: this.options.cacheResponses ?? true,
+        ...(this.options.cacheDir ? { cacheDir: resolve(this.options.cacheDir) } : {}),
+        ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
+        ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
+        network,
+        seed: this.options.seed ?? defaultSeed,
+        clockStartMs: Date.now(),
+        limits,
+        profileOverrides,
+      },
+      this.options.virtualTransport,
+    );
 
     const rulesToAdd: NetworkRule[] = [];
     if (this.options.blockHeavyAssets !== false) {
@@ -229,8 +269,11 @@ export class VirtualRuntime implements AsyncDisposable {
       rulesToAdd.push(...this.options.networkRules);
     }
     if (rulesToAdd.length > 0) {
-      if (typeof session.network.addRules === "function") {
-        await session.network.addRules(rulesToAdd);
+      const batchNetwork = session.network as {
+        addRules?: (rules: NetworkRule[]) => Promise<void>;
+      };
+      if (typeof batchNetwork.addRules === "function") {
+        await batchNetwork.addRules(rulesToAdd);
       } else {
         await Promise.all(rulesToAdd.map((rule) => session.network.addRule(rule)));
       }
@@ -241,15 +284,15 @@ export class VirtualRuntime implements AsyncDisposable {
     }
 
     await session.goto(identity.origin);
-    const bootSnapshot = await captureNetworkSnapshot(session);
-    const entryUrl = detectEntryUrlFromSnapshot(bootSnapshot);
+    let snapshot = await captureNetworkSnapshot(session);
+    const entryUrl = detectEntryUrlFromSnapshot(snapshot);
     const cachedDiscovery =
       this.options.cacheDir && entryUrl
         ? loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl)
         : null;
 
     const tx = await createTxIdGenerator(session, {
-      snapshot: bootSnapshot,
+      snapshot,
       ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
     });
     await this.settleHydration(session);
@@ -260,8 +303,9 @@ export class VirtualRuntime implements AsyncDisposable {
     } else {
       const [adaptive, postSnapshot] = await Promise.all([
         readAdaptiveBootState(session),
-        captureNetworkSnapshot(session),
+        refreshNetworkSnapshot(session, snapshot),
       ]);
+      snapshot = postSnapshot;
       const [bearerHits, guestHits] = await Promise.all([
         postSnapshot.grep(/Authorization[`'",\s:=]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i),
         postSnapshot.grep(/[`'"](\/1\.1\/guest\/activate\.json)[`'"]/),
@@ -270,6 +314,10 @@ export class VirtualRuntime implements AsyncDisposable {
       this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
     }
 
+    this.lastSnapshot = snapshot;
+    this.entryUrl = entryUrl;
+    this.cachedDiscovery = cachedDiscovery;
+
     if (this.options.cacheDir && entryUrl) {
       saveRuntimeDiscoveryCache(this.options.cacheDir, {
         entryUrl,
@@ -277,6 +325,7 @@ export class VirtualRuntime implements AsyncDisposable {
         ...(this.bearerToken ? { bearerToken: this.bearerToken } : {}),
         guestActivatePath: this.guestActivatePath,
       });
+      this.cachedDiscovery = loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl);
     }
 
     this.session = session;
@@ -308,17 +357,27 @@ export class VirtualRuntime implements AsyncDisposable {
         for (let i = 0; i < sheets.length; i += 1) {
           try { rules += sheets[i].cssRules.length; } catch {}
         }
+        const headCount = document.head?.childElementCount ?? 0;
+        const bodyCount = document.body?.childElementCount ?? 0;
+        const rootCount = document.body?.firstElementChild?.childElementCount ?? 0;
+        const hasVerifyMeta = document.querySelector('meta[name="twitter-site-verification"]') ? 1 : 0;
         return [
           document.scripts.length,
           sheets.length,
           rules,
-          document.querySelectorAll("*").length,
-          document.documentElement?.outerHTML?.length ?? 0,
+          headCount,
+          bodyCount,
+          rootCount,
+          hasVerifyMeta,
         ].join(":");
       })()`);
       if (signature === previous) stableSteps += 1;
       else stableSteps = 0;
       previous = signature;
+      if (step >= 1 && stableSteps >= 1 && typeof session.debug?.timers === "function") {
+        const timers = await session.debug.timers().catch(() => null);
+        if (timers && timers.length === 0) break;
+      }
       if (step >= 2 && stableSteps >= 2) break;
     }
   }
@@ -567,6 +626,9 @@ export class VirtualRuntime implements AsyncDisposable {
       await this.session[Symbol.asyncDispose]();
       this.session = null;
     }
+    this.lastSnapshot = null;
+    this.entryUrl = null;
+    this.cachedDiscovery = null;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

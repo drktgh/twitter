@@ -7,7 +7,11 @@ import {
   loginWithCastleJetfuel,
   resolveCastleSdk,
 } from "../src/runtime/castle.ts";
-import { VirtualRuntime } from "../src/runtime/session.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadRuntimeDiscoveryCache } from "../src/runtime/adaptive.ts";
+import { VirtualRuntime, createSharedVirtualTransport } from "../src/runtime/session.ts";
 import { discoverTxIdModuleUrl, type TxIdGenerator } from "../src/runtime/tx-id.ts";
 import type { TransportResponse, TwitterTransport } from "../src/types.ts";
 
@@ -344,5 +348,170 @@ describe("login hygiene & step-level errors", () => {
     expect(res.ok).toBe(true);
     expect(res.mode).toBe("guest");
     expect(ensureCatalogCalls).toBe(0);
+  });
+
+  test("loginWithCastleJetfuel uses warm Castle cache, runs mx=2 + guest/activate concurrently, and persists on cold miss", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "twitter-castle-cache-"));
+    try {
+      const entryUrl = "https://abs.twimg.com/x-web/x-web/entry-client-v9.js";
+      const bearer = `Bearer ${"C".repeat(48)}`;
+      let logCalls = 0;
+      let combinedWarmAndActivate = false;
+      let importedUrl = "";
+
+      const warmSession = {
+        debug: {
+          async cookies() {
+            return [];
+          },
+        },
+        network: {
+          async log() {
+            logCalls += 1;
+            throw new Error("network.log should not be called on warm Castle cache hit");
+          },
+        },
+        async importModule(url: string) {
+          importedUrl = url;
+          return {
+            async call() {
+              return null;
+            },
+            async callAsync() {
+              return "ctok";
+            },
+            async dispose() {},
+            async [Symbol.asyncDispose]() {},
+          };
+        },
+        input: { async moveMouse() {} },
+        clock: { async advance() {} },
+        async eval() {
+          return null;
+        },
+        async evalAsync(fn: string, args: unknown[]) {
+          if (fn.includes("https://x.com/?mx=2") && fn.includes("Promise.all")) {
+            combinedWarmAndActivate = true;
+            return { status: 200, guest_token: "gt-warm-99" };
+          }
+          const url = String(args[0] ?? "");
+          if (url.includes("begin_login")) {
+            return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };
+          }
+          return { status: 200, bodyBase64: btoa("/onboarding/web/actions/passkey_one_fa") };
+        },
+        async exportState() {
+          return { cookies: { entries: [] }, storage: {} };
+        },
+      } as unknown as VirtualSession;
+
+      const tx = {
+        moduleUrl: "https://abs.twimg.com/x-web/x-web/assets/tx.js",
+        async generate() {
+          return "tx-1";
+        },
+        async generateForUrl() {
+          return "tx-1";
+        },
+        async [Symbol.asyncDispose]() {},
+      } as TxIdGenerator;
+
+      const res = await loginWithCastleJetfuel({
+        session: warmSession,
+        tx,
+        username: "tigerman",
+        password: "secret",
+        timezone: "UTC",
+        locale: "en-US",
+        cacheDir: dir,
+        entryUrl,
+        cachedDiscovery: {
+          entryUrl,
+          bearerToken: bearer,
+          guestActivatePath: "/1.1/guest/activate.json",
+          castleSdkUrl: "https://abs.twimg.com/x-web/x-web/assets/castle-cached.js",
+          castlePublicKey: "pk_cached123",
+          jfVersion: "JP-5",
+          updatedAt: new Date().toISOString(),
+        },
+      });
+
+      expect(logCalls).toBe(0);
+      expect(combinedWarmAndActivate).toBe(true);
+      expect(importedUrl).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-cached.js");
+      expect(res.guestToken).toBe("gt-warm-99");
+      expect(typeof createSharedVirtualTransport).toBe("function");
+
+      // Cold discovery persists castleSdkUrl, castlePublicKey, and jfVersion into runtime-discovery.json
+      const coldSession = {
+        debug: {
+          async cookies() {
+            return [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-cold-1" }];
+          },
+        },
+        network: {
+          async log() {
+            return [
+              {
+                seq: 1,
+                url: "https://abs.twimg.com/x-web/x-web/assets/castle-cold.js",
+                response_body:
+                  'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
+              },
+              {
+                seq: 2,
+                url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
+                response_body: `responsive_web_castle_public_key: "pk_cold999", Authorization: "${bearer}", "x-jf-v": "JP-7"`,
+              },
+            ];
+          },
+        },
+        async importModule() {
+          return {
+            async call() {
+              return null;
+            },
+            async callAsync() {
+              return "ctok";
+            },
+            async dispose() {},
+            async [Symbol.asyncDispose]() {},
+          };
+        },
+        input: { async moveMouse() {} },
+        clock: { async advance() {} },
+        async eval() {
+          return null;
+        },
+        async evalAsync(_fn: string, args: unknown[]) {
+          const url = String(args[0] ?? "");
+          if (url.includes("begin_login")) {
+            return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };
+          }
+          return { status: 200, bodyBase64: btoa("/onboarding/web/actions/passkey_one_fa") };
+        },
+        async exportState() {
+          return { cookies: { entries: [] }, storage: {} };
+        },
+      } as unknown as VirtualSession;
+
+      await loginWithCastleJetfuel({
+        session: coldSession,
+        tx,
+        username: "tigerman",
+        password: "secret",
+        timezone: "UTC",
+        locale: "en-US",
+        cacheDir: dir,
+        entryUrl,
+      });
+
+      const persisted = loadRuntimeDiscoveryCache(dir, entryUrl);
+      expect(persisted?.castleSdkUrl).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-cold.js");
+      expect(persisted?.castlePublicKey).toBe("pk_cold999");
+      expect(persisted?.jfVersion).toBe("JP-7");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

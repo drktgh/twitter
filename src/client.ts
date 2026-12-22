@@ -346,7 +346,9 @@ export class TwitterClient implements AsyncDisposable {
         identity: this.identityProfile,
         tlsProfile: options.tlsProfile ?? "auto",
         cacheDir: this.cacheDir,
+        ...(options.cacheResponses !== undefined ? { cacheResponses: options.cacheResponses } : {}),
         ...(options.bridgeBinaryPath ? { bridgeBinaryPath: options.bridgeBinaryPath } : {}),
+        ...(options.virtualTransport ? { virtualTransport: options.virtualTransport } : {}),
         ...(options.proxyUrl ? { proxyUrl: options.proxyUrl } : {}),
         ...(options.network ? { network: options.network } : {}),
         ...(options.profileOverrides ? { profileOverrides: options.profileOverrides } : {}),
@@ -664,6 +666,10 @@ export class TwitterClient implements AsyncDisposable {
       ...(creds.onChallenge ? { onChallenge: creds.onChallenge } : {}),
       timezone: this.runtime.timezone,
       locale: this.runtime.locale,
+      snapshot: this.runtime.networkSnapshot,
+      cachedDiscovery: this.runtime.discoveryCache,
+      cacheDir: this.runtime.cacheDirPath,
+      entryUrl: this.runtime.discoveredEntryUrl,
     });
     await this.runtime.syncCookies();
     if (!result.ok) {

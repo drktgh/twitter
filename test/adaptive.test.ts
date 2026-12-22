@@ -15,6 +15,7 @@ import {
   detectEntryUrlFromSnapshot,
   extractModuleSpecifiersFromAst,
   loadRuntimeDiscoveryCache,
+  refreshNetworkSnapshot,
   saveRuntimeDiscoveryCache,
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
@@ -384,4 +385,67 @@ describe("adaptable runtime & AST-first discovery", () => {
     expect(await tx.generate("/", "GET")).toBe("tx-token-123");
   });
 
+
+  test("refreshNetworkSnapshot fetches only delta entries via sinceSeq and preserves prior entries", async () => {
+    const seenFilters: unknown[] = [];
+    const session = {
+      network: {
+        async log(filter?: { sinceSeq?: number }) {
+          seenFilters.push(filter);
+          if (!filter?.sinceSeq) {
+            return [
+              { seq: 1, url: "https://x.com/", response_body: "<html>boot</html>" },
+              { seq: 5, url: "https://abs.twimg.com/entry-client-1.js", response_body: "entry" },
+            ];
+          }
+          return [
+            { seq: 8, url: "https://abs.twimg.com/castle-1.js", response_body: "castle" },
+          ];
+        },
+      },
+    } as unknown as VirtualSession;
+
+    const first = await captureNetworkSnapshot(session);
+    expect(first.maxSeq).toBe(5);
+    expect(first.entries).toHaveLength(2);
+
+    const refreshed = await refreshNetworkSnapshot(session, first);
+    expect(seenFilters[1]).toEqual({ sinceSeq: 5 });
+    expect(refreshed.maxSeq).toBe(8);
+    expect(refreshed.entries).toHaveLength(3);
+    expect(refreshed.byUrl.get("https://abs.twimg.com/entry-client-1.js")).toBe("entry");
+    expect(refreshed.byUrl.get("https://abs.twimg.com/castle-1.js")).toBe("castle");
+  });
+
+  test("VirtualRuntime.settleHydration avoids outerHTML serialization and exits at 2 ticks when timers are empty", async () => {
+    let ticks = 0;
+    const evalExprs: string[] = [];
+    const session = {
+      clock: {
+        async runAllTimers() {},
+        async advance() {
+          ticks += 1;
+        },
+      },
+      debug: {
+        async timers() {
+          return [];
+        },
+      },
+      async eval(expr: string) {
+        evalExprs.push(expr);
+        return "3:2:42:5:2:1:1";
+      },
+    } as unknown as VirtualSession;
+
+    const rt = new VirtualRuntime({
+      browser: "chrome-desktop",
+      locale: "en-GB",
+      timezone: "UTC",
+      timeoutMs: 5000,
+    });
+    await rt.settleHydration(session, 12);
+    expect(ticks).toBe(2);
+    expect(evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")'))).toBe(true);
+  });
 });
