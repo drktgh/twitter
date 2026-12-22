@@ -1,0 +1,660 @@
+import { writeFileSync } from "node:fs";
+import type { CookieRecord, JsHandle, NetworkLogEntry, VirtualSession } from "@drktgh/virtual";
+import { loadArenaEnvConfig, type ArenaAccountConfig } from "../src/arena/index.ts";
+import {
+  decodeJetfuelResponse,
+  discoverCastleAndAuth,
+  importCastleHandle,
+  type JetfuelDecodedStep,
+} from "../src/runtime/castle.ts";
+import { resolveClientIdentity } from "../src/runtime/identities.ts";
+import {
+  createSharedVirtualTransport,
+  normalizeClientLanguage,
+  VirtualRuntime,
+  type VirtualRuntimeOptions,
+} from "../src/runtime/session.ts";
+
+type VariantName = "baseline" | "no-block" | "no-cache" | "fresh-bridge";
+
+interface ClockProbe {
+  readonly v8DateNow: number;
+  readonly hostDateNow: number;
+  readonly driftMs: number;
+  readonly perfNow: number;
+}
+
+interface DomProbe {
+  readonly readyState: string;
+  readonly href: string;
+  readonly scripts: number;
+  readonly stylesheets: number;
+  readonly bodyHtmlLen: number;
+}
+
+interface JetfuelProbeStep {
+  readonly url: string;
+  readonly method: "GET" | "POST";
+  readonly elapsedMs: number;
+  readonly status: number;
+  readonly bodyBytes: number;
+  readonly requestHeaders: Record<string, string>;
+  readonly responseHeaders: Record<string, string>;
+  readonly decoded: JetfuelDecodedStep;
+  readonly castleToken?: {
+    readonly length: number;
+    readonly decodedBytes: number;
+    readonly headerHex: string;
+    readonly validBase64Url: boolean;
+  };
+  readonly formSummary?: Record<string, string>;
+}
+
+interface DiagnosticRun {
+  readonly slot: string;
+  readonly username: string;
+  readonly usernameMeta: {
+    readonly length: number;
+    readonly hasWhitespace: boolean;
+    readonly nonAscii: boolean;
+  };
+  readonly variant: VariantName;
+  readonly totalMs: number;
+  readonly ok: boolean;
+  readonly error: string | null;
+  readonly discovery: {
+    readonly entryUrl: string | null;
+    readonly cachedHit: boolean;
+    readonly castleSdkUrl: string;
+    readonly castlePublicKey: string;
+    readonly jfVersion: string;
+    readonly guestActivatePath: string;
+    readonly usedGuestIdWarmup: boolean;
+  };
+  readonly cookiesBeforeLanding: readonly string[];
+  readonly cookiesAfterBegin: readonly string[];
+  readonly domAfterHydrate: DomProbe;
+  readonly clocks: Record<string, ClockProbe>;
+  readonly networkSummary: {
+    readonly total: number;
+    readonly blocked: number;
+    readonly blockedSamples: readonly string[];
+    readonly non2xx: number;
+    readonly non2xxSamples: readonly string[];
+  };
+  readonly steps: {
+    readonly landing: JetfuelProbeStep;
+    readonly passkey?: JetfuelProbeStep;
+    readonly begin: JetfuelProbeStep;
+  };
+}
+
+function parseSlots(): Set<string> | null {
+  const idx = process.argv.indexOf("--slots");
+  if (idx < 0) return null;
+  const collected: string[] = [];
+  for (let i = idx + 1; i < process.argv.length; i += 1) {
+    const tok = process.argv[i];
+    if (!tok || tok.startsWith("--")) break;
+    for (const part of tok.split(",")) {
+      const cleaned = part.trim().toUpperCase();
+      if (cleaned) collected.push(cleaned);
+    }
+  }
+  return collected.length > 0 ? new Set(collected) : null;
+}
+
+function getFlag(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  const val = idx >= 0 ? process.argv[idx + 1] : undefined;
+  return val && !val.startsWith("--") ? val : undefined;
+}
+
+const hasFlag = (flag: string): boolean => process.argv.includes(flag);
+const sleep = (ms: number): Promise<void> =>
+  ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
+
+function base64ToBytes(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+function inspectCastleToken(token: string): {
+  readonly length: number;
+  readonly decodedBytes: number;
+  readonly headerHex: string;
+  readonly validBase64Url: boolean;
+} {
+  const validBase64Url = /^[A-Za-z0-9_-]+={0,2}$/.test(token);
+  let decodedBytes = 0;
+  let headerHex = "";
+  try {
+    const norm = token.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+    const bytes = base64ToBytes(padded);
+    decodedBytes = bytes.length;
+    headerHex = Array.from(bytes.slice(0, 12))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join(" ");
+  } catch {
+    headerHex = "<decode-error>";
+  }
+  return { length: token.length, decodedBytes, headerHex, validBase64Url };
+}
+
+async function probeClock(session: VirtualSession): Promise<ClockProbe> {
+  const hostDateNow = Date.now();
+  const res = await session.eval<{ readonly now: number; readonly perfNow: number }>(
+    `() => ({ now: Date.now(), perfNow: Math.round(performance.now()) })`,
+  );
+  return {
+    v8DateNow: res.now,
+    hostDateNow,
+    driftMs: res.now - hostDateNow,
+    perfNow: res.perfNow,
+  };
+}
+
+async function probeDom(session: VirtualSession): Promise<DomProbe> {
+  return session.eval<DomProbe>(
+    `() => ({
+      readyState: document.readyState,
+      href: location.href,
+      scripts: document.scripts?.length ?? 0,
+      stylesheets: document.styleSheets?.length ?? 0,
+      bodyHtmlLen: document.body?.innerHTML?.length ?? 0,
+    })`,
+  );
+}
+
+function summarizeCookies(cookies: readonly CookieRecord[]): string[] {
+  return cookies
+    .map((c) => `${c.name}(len=${c.value.length},dom=${c.domain})`)
+    .sort();
+}
+
+function redactHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lk = k.toLowerCase();
+    if (lk === "authorization") {
+      out[k] = `Bearer <len=${v.length}>`;
+    } else if (lk === "x-csrf-token" || lk === "x-guest-token" || lk === "x-client-transaction-id") {
+      out[k] = `<len=${v.length} prefix=${v.slice(0, 8)}...>`;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+const INTERESTING_RESP_HEADERS = new Set([
+  "content-type",
+  "x-response-time",
+  "x-rate-limit-limit",
+  "x-rate-limit-remaining",
+  "x-rate-limit-reset",
+  "x-transaction-id",
+  "x-connection-hash",
+  "cf-ray",
+  "server",
+  "set-cookie",
+  "strict-transport-security",
+  "x-frame-options",
+]);
+
+async function fetchJetfuelWithTrace(
+  session: VirtualSession,
+  url: string,
+  method: "GET" | "POST",
+  headers: Record<string, string>,
+  formBody?: Record<string, string>,
+): Promise<JetfuelProbeStep> {
+  const started = performance.now();
+  const body = formBody ? new URLSearchParams(formBody).toString() : undefined;
+  const raw = await session.evalAsync<{
+    readonly status: number;
+    readonly bodyBase64: string;
+    readonly respHeaders: Record<string, string>;
+  }>(
+    `async (targetUrl, reqMethod, reqHeaders, reqBody) => {
+      const init = {
+        method: reqMethod,
+        credentials: "include",
+        headers: reqHeaders,
+      };
+      if (reqBody !== undefined) {
+        init.body = reqBody;
+      }
+      const resp = await fetch(targetUrl, init);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      }
+      const respHeaders = {};
+      if (resp.headers && typeof resp.headers.forEach === "function") {
+        resp.headers.forEach((v, k) => {
+          respHeaders[String(k).toLowerCase()] = String(v);
+        });
+      }
+      return { status: resp.status, bodyBase64: btoa(bin), respHeaders };
+    }`,
+    [url, method, headers, body],
+    { maxWaitMs: 30_000 },
+  );
+
+  const bytes = base64ToBytes(raw.bodyBase64);
+  const decoded = decodeJetfuelResponse(bytes);
+  const filteredRespHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw.respHeaders)) {
+    if (INTERESTING_RESP_HEADERS.has(k) || k.startsWith("x-rate") || k.startsWith("x-jf")) {
+      filteredRespHeaders[k] = k === "set-cookie" ? `<set-cookie len=${v.length}>` : v;
+    }
+  }
+
+  const formSummary: Record<string, string> | undefined = formBody
+    ? Object.fromEntries(
+        Object.entries(formBody).map(([k, v]) => [
+          k,
+          k === "$castle_token"
+            ? `<token len=${v.length}>`
+            : k === "passkey_session_token"
+              ? `<uuid len=${v.length}>`
+              : v,
+        ]),
+      )
+    : undefined;
+
+  return {
+    url,
+    method,
+    elapsedMs: Math.round(performance.now() - started),
+    status: raw.status,
+    bodyBytes: bytes.length,
+    requestHeaders: redactHeaders(headers),
+    responseHeaders: filteredRespHeaders,
+    decoded,
+    ...(formBody?.$castle_token ? { castleToken: inspectCastleToken(formBody.$castle_token) } : {}),
+    ...(formSummary ? { formSummary } : {}),
+  };
+}
+
+async function runDiagnostic(
+  acc: ArenaAccountConfig,
+  variant: VariantName,
+  sharedBridge: ReturnType<typeof createSharedVirtualTransport>,
+): Promise<DiagnosticRun> {
+  const started = performance.now();
+  const locale = "en-US";
+  const timezone = "America/Los_Angeles";
+  const clientLang = normalizeClientLanguage(locale);
+  const fullLocaleHeader = locale.toLowerCase();
+
+  const runtimeOpts: VirtualRuntimeOptions = {
+    browser: resolveClientIdentity("web").defaultBrowser,
+    locale,
+    timezone,
+    timeoutMs: 30_000,
+    ...(variant !== "no-cache" ? { cacheDir: ".cache", cacheResponses: true } : { cacheResponses: false }),
+    ...(variant === "no-block" ? { blockHeavyAssets: false } : { blockHeavyAssets: true }),
+    ...(variant !== "fresh-bridge" ? { virtualTransport: sharedBridge } : {}),
+  };
+
+  const runtime = new VirtualRuntime(runtimeOpts);
+  const clocks: Record<string, ClockProbe> = {};
+
+  try {
+    const { session, tx } = await runtime.ensureBooted();
+    clocks.postBoot = await probeClock(session);
+    await runtime.ensureHydrated();
+    clocks.postHydrate = await probeClock(session);
+    const domAfterHydrate = await probeDom(session);
+
+    const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+    const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
+    let guestToken = initialCookies.find((c) => c.name === "gt")?.value ?? "";
+
+    const cachedDiscovery = runtime.discoveryCache;
+    const usedCachedCastle = Boolean(
+      cachedDiscovery?.castleSdkUrl &&
+        cachedDiscovery?.castlePublicKey &&
+        cachedDiscovery?.bearerToken,
+    );
+
+    const discovery = await discoverCastleAndAuth(session, {
+      ...(usedCachedCastle
+        ? { cachedDiscovery }
+        : {
+            ...(runtime.networkSnapshot ? { snapshot: runtime.networkSnapshot } : {}),
+            cacheDir: runtime.cacheDirPath,
+            entryUrl: runtime.discoveredEntryUrl,
+          }),
+    });
+
+    if (needsGuestIdWarmup) {
+      await session.evalAsync(
+        `async () => {
+          await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+        }`,
+        [],
+        { maxWaitMs: 15_000 },
+      );
+    }
+
+    const sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+    await using _sdkGuard: JsHandle = sdk;
+    await sdk.call("configure", [{ pk: discovery.publicKey }]);
+
+    // Exact same organic telemetry as loginWithCastleJetfuel
+    await session.input.moveMouse({ to: [420, 310], organic: true });
+    await session.clock.advance(420);
+    await session.input.moveMouse({ to: [540, 410], organic: true });
+    await session.clock.advance(280);
+    await session.eval(
+      `(() => {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.name = "username_or_email";
+        document.body?.appendChild(inp);
+        inp.focus?.();
+        inp.dispatchEvent(new Event("focus", { bubbles: false }));
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`,
+    );
+    await session.clock.advance(650);
+    await session.input.moveMouse({ to: [560, 470], organic: true });
+    await session.clock.advance(180);
+    clocks.postTelemetry = await probeClock(session);
+
+    if (!guestToken) {
+      const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+      guestToken = existingCookies.find((c) => c.name === "gt")?.value ?? "";
+    }
+    if (!guestToken) {
+      const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
+      const guestTx = await tx.generateForUrl(guestUrl, "POST");
+      const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+        `async (url, auth, txId, lang) => {
+          const resp = await fetch(url, {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              authorization: auth,
+              "x-client-transaction-id": txId,
+              "x-twitter-active-user": "yes",
+              "x-twitter-client-language": lang,
+            },
+          });
+          const json = await resp.json().catch(() => ({}));
+          return { status: resp.status, guest_token: json.guest_token };
+        }`,
+        [guestUrl, discovery.bearerToken, guestTx, clientLang],
+        { maxWaitMs: 30_000 },
+      );
+      guestToken = guestRes.guest_token ?? "";
+      if (guestToken) {
+        await session.eval(
+          '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
+          [guestToken],
+        );
+      }
+    }
+
+    const cookiesBeforeLanding = summarizeCookies(
+      (await session.debug.cookies()) as readonly CookieRecord[],
+    );
+
+    const baseHeaders = async (url: string, method: "GET" | "POST"): Promise<Record<string, string>> => {
+      const [cookiesNow, txId] = await Promise.all([
+        session.debug.cookies() as Promise<readonly CookieRecord[]>,
+        tx.generateForUrl(url, method),
+      ]);
+      const ct0Now = cookiesNow.find((c) => c.name === "ct0")?.value;
+      return {
+        accept: "*/*",
+        "accept-language": fullLocaleHeader,
+        authorization: discovery.bearerToken,
+        ...(method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
+        origin: "https://x.com",
+        referer: "https://x.com/",
+        timezone,
+        "x-client-transaction-id": txId,
+        ...(ct0Now ? { "x-csrf-token": ct0Now } : {}),
+        "x-guest-token": guestToken,
+        "x-jf-client-theme": "light",
+        "x-jf-v": discovery.jfVersion,
+        "x-twitter-active-user": "yes",
+        "x-twitter-client-language": fullLocaleHeader,
+      };
+    };
+
+    const landingUrl = "https://jf.x.com/onboarding/web/landing";
+    const landing = await fetchJetfuelWithTrace(
+      session,
+      landingUrl,
+      "GET",
+      await baseHeaders(landingUrl, "GET"),
+    );
+
+    let passkeyStep: JetfuelProbeStep | undefined;
+    let passkeySessionToken: string | undefined;
+    if (landing.decoded.actions.some((a) => a.includes("passkey_one_fa")) || landing.status === 200) {
+      clocks.prePasskey = await probeClock(session);
+      const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
+      const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+      const passkeyCastleToken = await sdk.callAsync<string>("createRequestToken");
+      passkeyStep = await fetchJetfuelWithTrace(
+        session,
+        passkeyUrl,
+        "POST",
+        {
+          ...passkeyHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        {
+          form_id: "landing",
+          $castle_token: passkeyCastleToken,
+        },
+      );
+      passkeySessionToken = passkeyStep.decoded.uuids[0];
+    }
+
+    await session.clock.advance(450);
+    clocks.preBegin = await probeClock(session);
+
+    const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
+    const beginHeaders = await baseHeaders(beginUrl, "POST");
+    const beginCastleToken = await sdk.callAsync<string>("createRequestToken");
+    const begin = await fetchJetfuelWithTrace(
+      session,
+      beginUrl,
+      "POST",
+      {
+        ...beginHeaders,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      {
+        username_or_email: acc.username,
+        ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
+        $castle_token: beginCastleToken,
+      },
+    );
+
+    const cookiesAfterBegin = summarizeCookies(
+      (await session.debug.cookies()) as readonly CookieRecord[],
+    );
+
+    const logFn = session.network.log as (filter?: { includeBodies?: boolean }) => Promise<NetworkLogEntry[]>;
+    const netLog = await logFn({ includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
+    const isBlocked = (e: NetworkLogEntry): boolean => e.decision.toLowerCase().includes("block");
+    const blocked = netLog.filter(isBlocked);
+    const non2xx = netLog.filter((e) => !isBlocked(e) && (e.status === null || e.status === 0 || e.status >= 400));
+
+    const sessionToken = begin.decoded.uuids[0];
+    return {
+      slot: acc.slot,
+      username: acc.username,
+      usernameMeta: {
+        length: acc.username.length,
+        hasWhitespace: /\s/.test(acc.username),
+        nonAscii: /[^\x20-\x7e]/.test(acc.username),
+      },
+      variant,
+      totalMs: Math.round(performance.now() - started),
+      ok: Boolean(sessionToken),
+      error: sessionToken
+        ? null
+        : `${begin.decoded.error ?? "no session_token"} [status=${begin.status}]`,
+      discovery: {
+        entryUrl: runtime.discoveredEntryUrl,
+        cachedHit: usedCachedCastle,
+        castleSdkUrl: discovery.sdkUrl,
+        castlePublicKey: discovery.publicKey,
+        jfVersion: discovery.jfVersion,
+        guestActivatePath: discovery.guestActivatePath,
+        usedGuestIdWarmup: needsGuestIdWarmup,
+      },
+      cookiesBeforeLanding,
+      cookiesAfterBegin,
+      domAfterHydrate,
+      clocks,
+      networkSummary: {
+        total: netLog.length,
+        blocked: blocked.length,
+        blockedSamples: blocked.slice(0, 8).map((e) => e.url),
+        non2xx: non2xx.length,
+        non2xxSamples: non2xx.slice(0, 8).map((e) => `${e.status} ${e.method} ${e.url}`),
+      },
+      steps: {
+        landing,
+        ...(passkeyStep ? { passkey: passkeyStep } : {}),
+        begin,
+      },
+    };
+  } finally {
+    await runtime.close().catch(() => undefined);
+  }
+}
+
+function printRun(run: DiagnosticRun): void {
+  const status = run.ok ? "PASS" : "FAIL";
+  console.log(`\n=== [${status}] Slot ${run.slot} @${run.username} (variant=${run.variant}, ${run.totalMs}ms) ===`);
+  if (run.error) console.log(`  error: ${run.error}`);
+  console.log(
+    `  username: len=${run.usernameMeta.length} whitespace=${run.usernameMeta.hasWhitespace} nonAscii=${run.usernameMeta.nonAscii}`,
+  );
+  console.log(
+    `  discovery: cached=${run.discovery.cachedHit} jfV=${run.discovery.jfVersion} pk=${run.discovery.castlePublicKey} warmup=${run.discovery.usedGuestIdWarmup}`,
+  );
+  console.log(
+    `  dom: ready=${run.domAfterHydrate.readyState} scripts=${run.domAfterHydrate.scripts} css=${run.domAfterHydrate.stylesheets} bodyLen=${run.domAfterHydrate.bodyHtmlLen}`,
+  );
+  console.log(
+    `  clocks (driftMs): boot=${run.clocks.postBoot?.driftMs} hydrate=${run.clocks.postHydrate?.driftMs} telemetry=${run.clocks.postTelemetry?.driftMs} prePasskey=${run.clocks.prePasskey?.driftMs} preBegin=${run.clocks.preBegin?.driftMs}`,
+  );
+  console.log(`  cookiesBeforeLanding: ${run.cookiesBeforeLanding.join(", ")}`);
+  console.log(`  cookiesAfterBegin:    ${run.cookiesAfterBegin.join(", ")}`);
+  console.log(
+    `  network: total=${run.networkSummary.total} blocked=${run.networkSummary.blocked} non2xx=${run.networkSummary.non2xx}`,
+  );
+  if (run.networkSummary.non2xxSamples.length > 0) {
+    console.log(`  non2xxSamples: ${run.networkSummary.non2xxSamples.join(" | ")}`);
+  }
+
+  for (const [label, step] of [
+    ["landing", run.steps.landing],
+    ...(run.steps.passkey ? ([["passkey_one_fa", run.steps.passkey]] as const) : []),
+    ["begin_login", run.steps.begin],
+  ] as const) {
+    console.log(
+      `  [${label}] status=${step.status} bytes=${step.bodyBytes} elapsed=${step.elapsedMs}ms kind=${step.decoded.challengeKind} uuids=${step.decoded.uuids.length} actions=${step.decoded.actions.join(",") || "(none)"}`,
+    );
+    if (step.castleToken) {
+      console.log(
+        `    castleToken: len=${step.castleToken.length} bytes=${step.castleToken.decodedBytes} b64url=${step.castleToken.validBase64Url} hdr=[${step.castleToken.headerHex}]`,
+      );
+    }
+    if (step.formSummary) {
+      console.log(`    form: ${JSON.stringify(step.formSummary)}`);
+    }
+    if (Object.keys(step.responseHeaders).length > 0) {
+      console.log(`    respHeaders: ${JSON.stringify(step.responseHeaders)}`);
+    }
+    if (label === "begin_login") {
+      console.log(`    reqHeaders:  ${JSON.stringify(step.requestHeaders)}`);
+      console.log(`    decodedTokens (${step.decoded.tokens.length}): ${JSON.stringify(step.decoded.tokens.slice(0, 25))}`);
+    }
+  }
+}
+
+function printComparison(runs: readonly DiagnosticRun[]): void {
+  if (runs.length < 2) return;
+  console.log("\n=== SIDE-BY-SIDE SUMMARY ===");
+  for (const r of runs) {
+    console.log(
+      `  ${r.slot}/${r.variant.padEnd(12)} @${r.username.padEnd(13)} -> ${r.ok ? "PASS" : "FAIL"} | ` +
+        `beginStatus=${r.steps.begin.status} bytes=${r.steps.begin.bodyBytes} ` +
+        `passkeyUuid=${Boolean(r.steps.passkey?.decoded.uuids[0])} ` +
+        `castleLen=${r.steps.begin.castleToken?.length ?? 0} ` +
+        `drift=${r.clocks.preBegin?.driftMs}ms ` +
+        `blocked=${r.networkSummary.blocked} non2xx=${r.networkSummary.non2xx} ` +
+        `cookies=${r.cookiesBeforeLanding.length}` +
+        (r.error ? ` | ${r.error}` : ""),
+    );
+  }
+}
+
+const envPath = getFlag("--env") ?? ".env";
+const slotFilter = parseSlots();
+const runVariants = hasFlag("--variants");
+const paceMs = Number(getFlag("--pace") ?? "3000");
+const jsonOut = getFlag("--json");
+
+const cfg = loadArenaEnvConfig(envPath);
+const accounts = slotFilter
+  ? cfg.accounts.filter((a) => slotFilter.has(a.slot))
+  : cfg.accounts;
+
+if (accounts.length === 0) {
+  console.error(`No matching Arena accounts found in ${envPath}.`);
+  process.exit(1);
+}
+
+const variants: readonly VariantName[] = runVariants
+  ? ["baseline", "no-block", "no-cache", "fresh-bridge"]
+  : ["baseline"];
+
+const sharedBridge = createSharedVirtualTransport();
+const runs: DiagnosticRun[] = [];
+
+try {
+  let first = true;
+  for (const acc of accounts) {
+    for (const variant of variants) {
+      if (!first && paceMs > 0) {
+        await sleep(paceMs);
+      }
+      first = false;
+      const res = await runDiagnostic(acc, variant, sharedBridge);
+      runs.push(res);
+      printRun(res);
+    }
+  }
+} finally {
+  sharedBridge.dispose();
+}
+
+printComparison(runs);
+
+if (jsonOut) {
+  writeFileSync(jsonOut, `${JSON.stringify(runs, null, 2)}\n`, "utf8");
+  console.log(`\nWrote full diagnostic trace to ${jsonOut}`);
+}

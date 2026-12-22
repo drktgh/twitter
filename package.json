@@ -16,6 +16,7 @@
     "codegen": "bun run scripts/codegen.ts",
     "arena": "bun run scripts/arena.ts",
     "arena:check": "bun run scripts/check-accounts.ts",
+    "arena:diagnose": "bun run scripts/diagnose-login.ts",
     "arena:infer": "bun run scripts/infer-types.ts"
   },
   "dependencies": {
