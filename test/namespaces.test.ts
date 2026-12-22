@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
-import type { DiscoveredGraphQLOperation, XApiCatalog } from "../src/discovery/catalog.ts";
+import type { DiscoveredGraphQLOperation, XApiCatalog } from "../src/discovery/catalog/index.ts";
 import type { TransportRequest, TransportResponse, TwitterTransport } from "../src/types.ts";
 
 function makeOp(name: string, kind: "query" | "mutation"): DiscoveredGraphQLOperation {

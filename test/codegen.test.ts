@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
 import { createTwitterClient } from "../src/client.ts";
-import { loadCatalogFile, parseRestEndpoints, type XApiCatalog } from "../src/discovery/catalog.ts";
+import { loadCatalogFile, parseRestEndpoints, type XApiCatalog } from "../src/discovery/catalog/index.ts";
 import { generateCatalogTypes, generateCatalogTypesToFile } from "../src/discovery/codegen.ts";
 import { resolveClientIdentity } from "../src/runtime/identities.ts";
 

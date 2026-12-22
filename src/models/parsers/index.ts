@@ -1,11 +1,11 @@
-export { parseAbbreviatedCount } from "./parser-primitives.ts";
+export { parseAbbreviatedCount } from "./primitives.ts";
 export {
   parseCard,
   parseLimitedActions,
   parseTweet,
   parseUser,
   type ParseTweetOptions,
-} from "./parser-entities.ts";
+} from "./entities.ts";
 export {
   findInstructions,
   parseList,
@@ -14,4 +14,4 @@ export {
   parseTrends,
   parseUserTimeline,
   type ParseTimelineOptions,
-} from "./parser-timelines.ts";
+} from "./timelines.ts";

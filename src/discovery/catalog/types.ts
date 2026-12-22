@@ -1,5 +1,5 @@
 import type { VirtualSession } from "@drktgh/virtual";
-import type { ProviderBinding } from "./providers.ts";
+import type { ProviderBinding } from "../providers.ts";
 
 export interface RequestHeaderTemplate {
   readonly name: string;

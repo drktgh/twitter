@@ -274,7 +274,7 @@ export interface TwitterClientOptions {
   /** Upper bound (ms) on any single automatic `429` retry wait. @defaultValue `15_000` */
   readonly maxRateLimitWaitMs?: number;
   /** Preloaded API catalog (useful for offline usage and unit tests). */
-  readonly catalog?: import("./discovery/catalog.ts").XApiCatalog;
+  readonly catalog?: import("./discovery/catalog/index.ts").XApiCatalog;
   /** Preloaded feature flags map (useful for offline usage and unit tests). */
   readonly featureFlags?: Readonly<Record<string, unknown>>;
   /** Custom transport implementation (useful for unit tests without spawning V8). */

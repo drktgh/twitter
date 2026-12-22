@@ -11,7 +11,7 @@ import {
   type AdaptiveDiagnosticHandler,
   type NetworkLogSnapshot,
   type RuntimeDiscoveryCacheEntry,
-} from "./adaptive.ts";
+} from "./adaptive/index.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
 import { normalizeClientLanguage } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";

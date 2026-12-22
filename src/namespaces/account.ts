@@ -3,7 +3,7 @@ import {
   exportPublicKeySpkiBase64,
   generateEcdsaSessionKeyPair,
 } from "../crypto/e2ee.ts";
-import { parseUser } from "../models/parsers.ts";
+import { parseUser } from "../models/parsers/index.ts";
 import type { AccountSettings, MultiAccountEntry, User } from "../models/types.ts";
 import { getPath, type ClientCore } from "./index.ts";
 

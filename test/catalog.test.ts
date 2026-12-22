@@ -5,7 +5,7 @@ import {
   extractChunkRefs,
   parseRelayOperations,
   parseRestEndpoints,
-} from "../src/discovery/catalog.ts";
+} from "../src/discovery/catalog/index.ts";
 
 describe("discovery/catalog", () => {
   test("discoverEntryUrl resolves absolute and relative entry bundles", () => {

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { VirtualRpcTransport } from "@drktgh/virtual";
 import { TwitterClient } from "../client.ts";
 import { createSharedVirtualTransport } from "../runtime/session.ts";
-import type { XApiCatalog } from "../discovery/catalog.ts";
+import type { XApiCatalog } from "../discovery/catalog/index.ts";
 import { TwitterApiError } from "../errors.ts";
 import type { ViewerStanding } from "../namespaces/authority.ts";
 import type { TwitterTransport } from "../types.ts";

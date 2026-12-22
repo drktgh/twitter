@@ -1,4 +1,4 @@
-import type { AiDetectionSource } from "./types.ts";
+import type { AiDetectionSource } from "../types.ts";
 
 export type Rec = Readonly<Record<string, unknown>>;
 

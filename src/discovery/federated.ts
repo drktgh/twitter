@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   parseRelayOperations,
   type DiscoveredGraphQLOperation,
-} from "./catalog.ts";
+} from "./catalog/index.ts";
 
 export const DEFAULT_XCHAT_MANIFEST_URL = "https://chat.x.com/embed-v1.json";
 export const DEFAULT_XCALLS_MANIFEST_URL = "https://call.x.com/embed-v1.json";

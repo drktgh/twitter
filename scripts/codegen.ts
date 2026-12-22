@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { loadCatalogFile } from "../src/discovery/catalog.ts";
+import { loadCatalogFile } from "../src/discovery/catalog/index.ts";
 import { generateCatalogTypesToFile } from "../src/discovery/codegen.ts";
 
 function getArg(flag: string, fallback: string): string {

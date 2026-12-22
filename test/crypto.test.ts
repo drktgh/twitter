@@ -12,7 +12,7 @@ import {
   generateEcdhKeyPair,
   importPublicKeyRaw,
 } from "../src/crypto/e2ee.ts";
-import type { XApiCatalog } from "../src/discovery/catalog.ts";
+import type { XApiCatalog } from "../src/discovery/catalog/index.ts";
 
 describe("E2EE crypto & protobuf codec", () => {
   test("ECDH P-256 + HKDF + AES-256-GCM round-trip and tamper rejection", async () => {

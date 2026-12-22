@@ -1,19 +1,19 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { TwitterCatalogError } from "../errors.ts";
-import type { ProviderBinding } from "./providers.ts";
+import { TwitterCatalogError } from "../../errors.ts";
+import type { ProviderBinding } from "../providers.ts";
 import {
   STARTUP_CHUNK_FILENAME_PATTERN,
   extractOperationArgsFromSource,
   extractProviderBindings,
   isRelevantProviderChunk,
-} from "./catalog.ts";
+} from "./discover.ts";
 import type {
   DiscoveredGraphQLOperation,
   DiscoveredRestEndpoint,
   RequiredArgumentDef,
   XApiCatalog,
-} from "./catalog-types.ts";
+} from "./types.ts";
 
 /** Indexed view over an {@link XApiCatalog} with alias fallback and lazy chunk enrichment. */
 export class CatalogIndex {

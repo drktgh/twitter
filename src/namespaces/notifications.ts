@@ -1,4 +1,4 @@
-import { parseNotifications, parseTimeline } from "../models/parsers.ts";
+import { parseNotifications, parseTimeline } from "../models/parsers/index.ts";
 import type { NotificationItem, TimelinePage, Tweet } from "../models/types.ts";
 import type { PageOptions, SseEvent } from "../types.ts";
 import type { ClientCore } from "./index.ts";

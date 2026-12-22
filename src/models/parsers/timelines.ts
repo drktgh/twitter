@@ -5,9 +5,9 @@ import type {
   Tweet,
   TwitterList,
   User,
-} from "./types.ts";
-import { asArr, asRec, bool, num, parseAbbreviatedCount, path, str, type Rec } from "./parser-primitives.ts";
-import { parseTweet, parseUser } from "./parser-entities.ts";
+} from "../types.ts";
+import { asArr, asRec, bool, num, parseAbbreviatedCount, path, str, type Rec } from "./primitives.ts";
+import { parseTweet, parseUser } from "./entities.ts";
 
 export function findInstructions(root: unknown): readonly unknown[] {
   const seen = new Set<object>();

@@ -6,7 +6,7 @@ import {
   extractOperationArgsFromSource,
   extractProviderBindings,
   parseRelayOperations,
-} from "../src/discovery/catalog.ts";
+} from "../src/discovery/catalog/index.ts";
 import {
   extractFeatureSwitchDefaults,
   loadFeatureFlagsFile,

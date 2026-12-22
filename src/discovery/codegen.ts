@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { XApiCatalog } from "./catalog.ts";
+import type { XApiCatalog } from "./catalog/index.ts";
 
 /** Options controlling generated TypeScript catalog declaration output. */
 export interface CatalogCodegenOptions {

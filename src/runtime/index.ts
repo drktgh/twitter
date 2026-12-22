@@ -18,7 +18,7 @@ export {
   type NetworkLogSnapshot,
   type RuntimeDiscoveryCacheEntry,
   type SnapshotGrepHit,
-} from "./adaptive.ts";
+} from "./adaptive/index.ts";
 export {
   decodeJetfuelResponse,
   discoverCastleAndAuth,

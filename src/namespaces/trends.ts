@@ -1,4 +1,4 @@
-import { parseTrends } from "../models/parsers.ts";
+import { parseTrends } from "../models/parsers/index.ts";
 import type { TimelinePage, TrendItem } from "../models/types.ts";
 import type { PageOptions } from "../types.ts";
 import type { ClientCore } from "./index.ts";

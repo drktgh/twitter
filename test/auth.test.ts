@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { VirtualSession } from "@drktgh/virtual";
 import { TwitterClient, createTwitterClient } from "../src/client.ts";
-import type { XApiCatalog } from "../src/discovery/catalog.ts";
+import type { XApiCatalog } from "../src/discovery/catalog/index.ts";
 import {
   decodeJetfuelResponse,
   loginWithCastleJetfuel,
@@ -10,7 +10,7 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadRuntimeDiscoveryCache } from "../src/runtime/adaptive.ts";
+import { loadRuntimeDiscoveryCache } from "../src/runtime/adaptive/index.ts";
 import { VirtualRuntime, createSharedVirtualTransport } from "../src/runtime/session.ts";
 import { discoverTxIdModuleUrl, type TxIdGenerator } from "../src/runtime/tx-id.ts";
 import type { TransportResponse, TwitterTransport } from "../src/types.ts";

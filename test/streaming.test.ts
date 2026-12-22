@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
-import type { XApiCatalog } from "../src/discovery/catalog.ts";
+import type { XApiCatalog } from "../src/discovery/catalog/index.ts";
 import { parseNdjsonStream, parseSseStream } from "../src/runtime/streaming.ts";
 import type { StreamRequest, TransportRequest, TransportResponse, TwitterTransport } from "../src/types.ts";
 

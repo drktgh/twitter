@@ -1,4 +1,4 @@
-import { parseTimeline, parseUser, parseUserTimeline } from "../models/parsers.ts";
+import { parseTimeline, parseUser, parseUserTimeline } from "../models/parsers/index.ts";
 import type { TimelinePage, Tweet, User } from "../models/types.ts";
 import { bytesToBase64 } from "../runtime/transport.ts";
 import type { PageOptions } from "../types.ts";

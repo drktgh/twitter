@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
-import type { DiscoveredGraphQLOperation, XApiCatalog } from "../src/discovery/catalog.ts";
+import type { DiscoveredGraphQLOperation, XApiCatalog } from "../src/discovery/catalog/index.ts";
 import { TwitterApiError, TwitterRateLimitError } from "../src/errors.ts";
 import type {
   ResponseHookInfo,

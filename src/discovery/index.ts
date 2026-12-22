@@ -21,7 +21,7 @@ export {
   type RequestTemplate,
   type RequiredArgumentDef,
   type XApiCatalog,
-} from "./catalog.ts";
+} from "./catalog/index.ts";
 
 export {
   DEFAULT_JUICEBOX_REALMS,

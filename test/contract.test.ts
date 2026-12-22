@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { CatalogIndex, loadCatalogFile } from "../src/discovery/catalog.ts";
+import { CatalogIndex, loadCatalogFile } from "../src/discovery/catalog/index.ts";
 
 const LIVE_CATALOG = "/home/drktgh/github/drktgh/virtual/apps/com/x/www/.cache/x-apis.json";
 

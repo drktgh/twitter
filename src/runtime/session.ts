@@ -31,7 +31,7 @@ import {
   saveRuntimeDiscoveryCache,
   type NetworkLogSnapshot,
   type RuntimeDiscoveryCacheEntry,
-} from "./adaptive.ts";
+} from "./adaptive/index.ts";
 import { createTxIdGenerator, type TxIdGenerator } from "./tx-id.ts";
 
 const DEFAULT_BLOCKED_BOOT_PATTERNS = [

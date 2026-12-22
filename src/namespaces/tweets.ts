@@ -1,5 +1,5 @@
 import { TwitterApiError } from "../errors.ts";
-import { parseTimeline, parseTweet, parseUserTimeline } from "../models/parsers.ts";
+import { parseTimeline, parseTweet, parseUserTimeline } from "../models/parsers/index.ts";
 import type {
   AiDetectionSource,
   TimelinePage,

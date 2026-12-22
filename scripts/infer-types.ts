@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadRecordedExchanges } from "../src/arena/recorder.ts";
-import { loadCatalogFile } from "../src/discovery/catalog.ts";
+import { loadCatalogFile } from "../src/discovery/catalog/index.ts";
 import {
   detectSchemaDrift,
   formatDriftReport,

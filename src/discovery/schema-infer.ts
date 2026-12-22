@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { RecordedExchange } from "../arena/recorder.ts";
-import type { XApiCatalog } from "./catalog.ts";
+import type { XApiCatalog } from "./catalog/index.ts";
 
 /** Structural JSON schema inferred from live Arena captures. */
 export type InferredSchema =

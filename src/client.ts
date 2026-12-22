@@ -5,7 +5,7 @@ import {
   discoverCatalog,
   loadCatalogFile,
   type XApiCatalog,
-} from "./discovery/catalog.ts";
+} from "./discovery/catalog/index.ts";
 import {
   extractFeatureSwitchDefaults,
   flattenFeatureFlags,

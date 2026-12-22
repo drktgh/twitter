@@ -9,7 +9,7 @@ import {
   discoverEntryUrl,
   extractChunkRefs,
   isStartupBundleSource,
-} from "../src/discovery/catalog.ts";
+} from "../src/discovery/catalog/index.ts";
 import {
   captureNetworkSnapshot,
   detectEntryUrlFromSnapshot,
@@ -20,7 +20,7 @@ import {
   resolveWithStrategies,
   rewriteDefaultExportToGlobal,
   type AdaptiveDiagnostic,
-} from "../src/runtime/adaptive.ts";
+} from "../src/runtime/adaptive/index.ts";
 import { importCastleHandle, resolveCastleSdk } from "../src/runtime/castle.ts";
 import { createTxIdGenerator, discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
 import { VirtualRuntime } from "../src/runtime/session.ts";

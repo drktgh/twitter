@@ -16,7 +16,7 @@ import type {
   TweetUrlEntity,
   TweetVisibilityInterstitial,
   User,
-} from "./types.ts";
+} from "../types.ts";
 import {
   AI_DETECTION_SOURCES,
   asArr,
@@ -28,7 +28,7 @@ import {
   toOriginalAvatarUrl,
   unwrapResult,
   type Rec,
-} from "./parser-primitives.ts";
+} from "./primitives.ts";
 
 export function parseUser(raw: unknown): User | null {
   const node = unwrapResult(raw);

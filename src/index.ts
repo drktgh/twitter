@@ -159,7 +159,7 @@ export {
   parseUserTimeline,
   type ParseTimelineOptions,
   type ParseTweetOptions,
-} from "./models/parsers.ts";
+} from "./models/parsers/index.ts";
 
 export type {
   AccountSettings,

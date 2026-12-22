@@ -3,9 +3,9 @@ import { writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import type { VirtualSession } from "@drktgh/virtual";
 import { parseSync } from "oxc-parser";
-import { extractModuleSpecifiersFromAst } from "../runtime/adaptive.ts";
-import { TwitterCatalogError } from "../errors.ts";
-import type { ProviderBinding } from "./providers.ts";
+import { extractModuleSpecifiersFromAst } from "../../runtime/adaptive/index.ts";
+import { TwitterCatalogError } from "../../errors.ts";
+import type { ProviderBinding } from "../providers.ts";
 import type {
   DiscoveredGraphQLOperation,
   DiscoveredRestEndpoint,
@@ -15,7 +15,7 @@ import type {
   RequestTemplate,
   RequiredArgumentDef,
   XApiCatalog,
-} from "./catalog-types.ts";
+} from "./types.ts";
 
 export type {
   DiscoveredGraphQLOperation,
@@ -26,8 +26,7 @@ export type {
   RequestTemplate,
   RequiredArgumentDef,
   XApiCatalog,
-} from "./catalog-types.ts";
-export { CatalogIndex } from "./catalog-index.ts";
+} from "./types.ts";
 
 const X_ORIGIN = "https://x.com";
 const X_ASSET_BASE = "https://abs.twimg.com/x-web/x-web/";

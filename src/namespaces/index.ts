@@ -1,4 +1,4 @@
-import type { CatalogIndex } from "../discovery/catalog.ts";
+import type { CatalogIndex } from "../discovery/catalog/index.ts";
 import type { GraphQLCallOptions, RestCallOptions, SseEvent, StreamRequest } from "../types.ts";
 
 /** Internal narrow contract passed from {@link TwitterClient} into every namespace module. */

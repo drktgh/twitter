@@ -10,7 +10,7 @@ import {
   parseTweet,
   parseUser,
   parseUserTimeline,
-} from "../src/models/parsers.ts";
+} from "../src/models/parsers/index.ts";
 
 describe("models/parsers", () => {
   test("parseUser handles modern x-web Relay shape", () => {

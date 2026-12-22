@@ -7,7 +7,7 @@ import {
   resolveWithStrategies,
   type AdaptiveDiagnosticHandler,
   type NetworkLogSnapshot,
-} from "./adaptive.ts";
+} from "./adaptive/index.ts";
 
 /** Live `x-client-transaction-id` generator backed by X's dynamically loaded module. */
 export interface TxIdGenerator extends AsyncDisposable {

@@ -1,4 +1,4 @@
-import { parseTimeline } from "../models/parsers.ts";
+import { parseTimeline } from "../models/parsers/index.ts";
 import type { TimelinePage, Tweet } from "../models/types.ts";
 import type { PageOptions } from "../types.ts";
 import type { ClientCore } from "./index.ts";
