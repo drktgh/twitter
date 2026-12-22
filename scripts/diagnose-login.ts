@@ -372,9 +372,9 @@ async function runDiagnostic(
 
     // Exact same organic telemetry as loginWithCastleJetfuel
     await session.input.moveMouse({ to: [420, 310], organic: true });
-    await session.clock.advance(420);
-    await session.input.moveMouse({ to: [540, 410], organic: true });
-    await session.clock.advance(280);
+    await session.clock.advance(200);
+    await session.input.moveMouse({ to: [540, 410], organic: false });
+    await session.clock.advance(150);
     await session.eval(
       `(() => {
         const inp = document.createElement("input");
@@ -388,9 +388,9 @@ async function runDiagnostic(
         inp.dispatchEvent(new Event("input", { bubbles: true }));
       })()`,
     );
-    await session.clock.advance(650);
-    await session.input.moveMouse({ to: [560, 470], organic: true });
-    await session.clock.advance(180);
+    await session.clock.advance(250);
+    await session.input.moveMouse({ to: [560, 470], organic: false });
+    await session.clock.advance(100);
     clocks.postTelemetry = await probeClock(session);
 
     if (!guestToken) {
@@ -475,7 +475,7 @@ async function runDiagnostic(
 
     const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
     const beginHeaders = await baseHeaders(beginUrl, "POST");
-    const beginCastleToken = await sdk.callAsync<string>("createRequestToken");
+    const beginCastleToken = await sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
     const begin = await fetchJetfuelWithTrace(
       session,
       beginUrl,

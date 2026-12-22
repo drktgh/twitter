@@ -376,7 +376,7 @@ export async function importCastleHandle(
   sdkBody?: string,
 ): Promise<JsHandle> {
   try {
-    return await session.importModule(sdkUrl);
+    return await session.importModule(sdkUrl, { stepMs: 50 });
   } catch (err) {
     if (!sdkBody) throw err;
     const patched = rewriteDefaultExportToGlobal(sdkBody, "__castleSdk");
@@ -652,9 +652,9 @@ export async function loginWithCastleJetfuel(input: {
 
   // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.
   await session.input.moveMouse({ to: [420, 310], organic: true });
-  await session.clock.advance(420);
-  await session.input.moveMouse({ to: [540, 410], organic: true });
-  await session.clock.advance(280);
+  await session.clock.advance(200);
+  await session.input.moveMouse({ to: [540, 410], organic: false });
+  await session.clock.advance(150);
   await session.eval(
     `(() => {
       const inp = document.createElement("input");
@@ -668,9 +668,9 @@ export async function loginWithCastleJetfuel(input: {
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
-  await session.clock.advance(650);
-  await session.input.moveMouse({ to: [560, 470], organic: true });
-  await session.clock.advance(180);
+  await session.clock.advance(250);
+  await session.input.moveMouse({ to: [560, 470], organic: false });
+  await session.clock.advance(100);
 
   logTiming("castle.import+configure+telemetry", tSdk);
   const mintCastleToken = async (): Promise<string> => {
@@ -696,9 +696,9 @@ export async function loginWithCastleJetfuel(input: {
         });
       }`,
       [],
-      { maxWaitMs: 5_000 },
+      { stepMs: 50, maxWaitMs: 5_000 },
     ).catch(() => undefined);
-    return sdk.callAsync<string>("createRequestToken");
+    return sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
   };
 
   if (!guestToken) {

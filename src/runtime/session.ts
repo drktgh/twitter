@@ -416,34 +416,41 @@ export class VirtualRuntime implements AsyncDisposable {
   async ensureHydrated(): Promise<void> {
     if (this.hydrated || !this.session) return;
     const tHydrate = performance.now();
-    await this.settleHydration(this.session);
-    logTiming("boot.settleHydration", tHydrate);
+    const warmCache = Boolean(
+      this.cachedDiscovery?.castleSdkUrl &&
+        this.cachedDiscovery?.castlePublicKey &&
+        this.cachedDiscovery?.bearerToken,
+    );
+    if (warmCache) {
+      await this.settleHydration(this.session, 2, 250);
+    } else {
+      await this.settleHydration(this.session, 6, 350);
+    }
+    logTiming("boot.settleHydration", tHydrate, `warm=${warmCache}`);
     this.hydrated = true;
   }
 
-  async settleHydration(session: VirtualSession, maxSteps = 12): Promise<void> {
+  async settleHydration(
+    session: VirtualSession,
+    maxSteps = 6,
+    stepMs = 350,
+  ): Promise<void> {
     // Never call `runAllTimers()` here: X schedules 30-minute background timers,
     // which would fast-forward V8's `Date.now()` +30 minutes into the future and
-    // trigger Castle timestamp-skew rejections on `begin_login`. Bounded `advance(500)`
-    // steps flush React hydration & stylesheet timers while keeping wall-clock drift near 0.
+    // trigger Castle timestamp-skew rejections on `begin_login`. Bounded steps flush
+    // React hydration & stylesheet timers while keeping wall-clock drift minimal.
     let previous = "";
     let stableSteps = 0;
     for (let step = 0; step < maxSteps; step += 1) {
-      await session.clock.advance(500);
+      await session.clock.advance(stepMs);
       const signature = await session.eval<string>(`(() => {
-        const sheets = document.styleSheets;
-        let rules = 0;
-        for (let i = 0; i < sheets.length; i += 1) {
-          try { rules += sheets[i].cssRules.length; } catch {}
-        }
         const headCount = document.head?.childElementCount ?? 0;
         const bodyCount = document.body?.childElementCount ?? 0;
         const rootCount = document.body?.firstElementChild?.childElementCount ?? 0;
         const hasVerifyMeta = document.querySelector('meta[name="twitter-site-verification"]') ? 1 : 0;
         return [
           document.scripts.length,
-          sheets.length,
-          rules,
+          document.styleSheets.length,
           headCount,
           bodyCount,
           rootCount,
@@ -453,7 +460,7 @@ export class VirtualRuntime implements AsyncDisposable {
       if (signature === previous) stableSteps += 1;
       else stableSteps = 0;
       previous = signature;
-      if (step >= 2 && stableSteps >= 2) break;
+      if (step >= 1 && stableSteps >= 1) break;
     }
   }
 

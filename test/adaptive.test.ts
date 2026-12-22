@@ -301,7 +301,7 @@ describe("adaptable runtime & AST-first discovery", () => {
           timerRuns += 1;
         },
         async advance(ms: number) {
-          expect(ms).toBe(500);
+          expect(ms).toBe(350);
           ticks += 1;
         },
       },
@@ -317,7 +317,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       timeoutMs: 5000,
     });
     await rt.settleHydration(session, 12);
-    expect(ticks).toBe(3);
+    expect(ticks).toBe(2);
     expect(timerRuns).toBe(0);
   });
 
@@ -445,7 +445,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       timeoutMs: 5000,
     });
     await rt.settleHydration(session, 12);
-    expect(ticks).toBe(3);
+    expect(ticks).toBe(2);
     expect(evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")'))).toBe(true);
   });
 });
