@@ -417,7 +417,7 @@ describe("adaptable runtime & AST-first discovery", () => {
     expect(refreshed.byUrl.get("https://abs.twimg.com/castle-1.js")).toBe("castle");
   });
 
-  test("VirtualRuntime.settleHydration avoids outerHTML serialization and exits at 2 ticks when timers are empty", async () => {
+  test("VirtualRuntime.settleHydration avoids outerHTML serialization and reaches stable hydration", async () => {
     let ticks = 0;
     const evalExprs: string[] = [];
     const session = {
@@ -445,7 +445,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       timeoutMs: 5000,
     });
     await rt.settleHydration(session, 12);
-    expect(ticks).toBe(2);
+    expect(ticks).toBe(3);
     expect(evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")'))).toBe(true);
   });
 });

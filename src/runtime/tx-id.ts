@@ -128,7 +128,7 @@ export async function discoverTxIdModuleUrl(
   return resolution.value;
 }
 
-async function ensureVerificationMetaAndSvgs(session: VirtualSession, snapshot: NetworkLogSnapshot): Promise<number> {
+async function ensureVerificationMetaAndSvgs(session: VirtualSession, getSnapshot: () => Promise<NetworkLogSnapshot>): Promise<number> {
   const adaptive = await readAdaptiveBootState(session);
 
   // Restore <meta name="twitter-site-verification"> if hydration removed or mutated <head>.
@@ -138,6 +138,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession, snapshot: 
   if (!hasMeta) {
     let metaContent = adaptive?.verificationMetaContent ?? null;
     if (!metaContent) {
+      const snapshot = await getSnapshot();
       const metaHits = await snapshot.grep(
         /<meta[^>]*name=["']twitter-site-verification["'][^>]*content=["']([^"']+)["']/i,
       );
@@ -172,6 +173,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession, snapshot: 
   }
 
   // Fallback: recover exact SSR SVGs from captured HTML responses.
+  const snapshot = await getSnapshot();
   const svgHits = await snapshot.grep(
     /<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g,
   );
@@ -210,8 +212,12 @@ export async function createTxIdGenerator(
     readonly cachedModuleUrl?: string;
   },
 ): Promise<TxIdGenerator> {
-  const snapshot = options?.snapshot ?? (await captureNetworkSnapshot(session));
-  const animCount = await ensureVerificationMetaAndSvgs(session, snapshot);
+  let cachedSnap: NetworkLogSnapshot | null = options?.snapshot ?? null;
+  const getSnapshot = async (): Promise<NetworkLogSnapshot> => {
+    if (!cachedSnap) cachedSnap = await captureNetworkSnapshot(session);
+    return cachedSnap;
+  };
+  const animCount = await ensureVerificationMetaAndSvgs(session, getSnapshot);
   if (animCount === 0) {
     throw new TwitterError(
       "Cannot initialize transaction-id generator: loading-x-anim-* SVGs are absent",
@@ -231,7 +237,7 @@ export async function createTxIdGenerator(
     }
   }
   if (!handle || !moduleUrl) {
-    moduleUrl = await discoverTxIdModuleUrl(session, { ...options, snapshot });
+    moduleUrl = await discoverTxIdModuleUrl(session, { ...options, snapshot: await getSnapshot() });
     if (!isJsUrl(moduleUrl)) {
       throw new TwitterError(
         `Resolved transaction-id module is not a JavaScript chunk: ${moduleUrl}`,

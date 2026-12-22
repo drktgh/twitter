@@ -552,6 +552,20 @@ export function detectEntryUrlFromSnapshot(snapshot: NetworkLogSnapshot): string
   return null;
 }
 
+/** Detect the live `entry-client*.js` URL via metadata-only `network.log({ includeBodies: false })`. */
+export async function detectEntryUrlLightweight(session: VirtualSession): Promise<string | null> {
+  const logFn = session.network.log as (
+    filter?: { readonly includeBodies?: boolean },
+  ) => Promise<NetworkLogEntry[]>;
+  const entries = await logFn.call(session.network, { includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
+  for (const entry of entries) {
+    if (/entry-client[^\s]*\.js(?:[?#]|$)/i.test(entry.url)) {
+      return entry.url;
+    }
+  }
+  return null;
+}
+
 /**
  * Load cached runtime discovery URLs for `entryUrl`.
  * Returns `null` automatically whenever X deploys a new `entry-client` hash.

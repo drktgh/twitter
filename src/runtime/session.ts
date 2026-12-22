@@ -24,6 +24,7 @@ import {
 import {
   captureNetworkSnapshot,
   detectEntryUrlFromSnapshot,
+  detectEntryUrlLightweight,
   loadRuntimeDiscoveryCache,
   readAdaptiveBootState,
   refreshNetworkSnapshot,
@@ -40,6 +41,9 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://*.twimg.com/*.jpeg*",
   "*://*.twimg.com/*.webp*",
   "*://*.twimg.com/*.woff2*",
+  "*://api.x.com/1.1/jot/*",
+  "*://x.com/i/api/1.1/jot/*",
+  "*://analytics.x.com/*",
 ] as const;
 
 const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
@@ -298,19 +302,42 @@ export class VirtualRuntime implements AsyncDisposable {
     const gotoRes = await session.goto(identity.origin);
     logTiming("boot.goto", tGoto, `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`);
     const tSnap = performance.now();
-    let snapshot = await captureNetworkSnapshot(session);
-    let snapBytes = 0;
-    for (const b of snapshot.byUrl.values()) snapBytes += b.length;
-    logTiming("boot.snapshot", tSnap, `entries=${snapshot.entries.length} bytes=${snapBytes}`);
-    const entryUrl = detectEntryUrlFromSnapshot(snapshot);
-    const cachedDiscovery =
-      this.options.cacheDir && entryUrl
-        ? loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl)
+    const lightEntryUrl = this.options.cacheDir
+      ? await detectEntryUrlLightweight(session)
+      : null;
+    const preCachedDiscovery =
+      this.options.cacheDir && lightEntryUrl
+        ? loadRuntimeDiscoveryCache(this.options.cacheDir, lightEntryUrl)
         : null;
+    const warmBootHit = Boolean(
+      preCachedDiscovery?.txModuleUrl &&
+        preCachedDiscovery?.bearerToken &&
+        preCachedDiscovery?.guestActivatePath,
+    );
+    let snapshot: NetworkLogSnapshot | null = warmBootHit
+      ? null
+      : await captureNetworkSnapshot(session);
+    let snapBytes = 0;
+    if (snapshot) {
+      for (const b of snapshot.byUrl.values()) snapBytes += b.length;
+    }
+    logTiming(
+      "boot.snapshot",
+      tSnap,
+      warmBootHit
+        ? "skipped (warm cache)"
+        : `entries=${snapshot?.entries.length ?? 0} bytes=${snapBytes}`,
+    );
+    const entryUrl = lightEntryUrl ?? (snapshot ? detectEntryUrlFromSnapshot(snapshot) : null);
+    const cachedDiscovery =
+      preCachedDiscovery ??
+      (this.options.cacheDir && entryUrl
+        ? loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl)
+        : null);
 
     const tTx = performance.now();
     const tx = await createTxIdGenerator(session, {
-      snapshot,
+      ...(snapshot ? { snapshot } : {}),
       ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
     });
     logTiming("boot.createTxId", tTx, `cached=${Boolean(cachedDiscovery?.txModuleUrl)}`);
@@ -397,10 +424,6 @@ export class VirtualRuntime implements AsyncDisposable {
       if (signature === previous) stableSteps += 1;
       else stableSteps = 0;
       previous = signature;
-      if (step >= 1 && stableSteps >= 1 && typeof session.debug?.timers === "function") {
-        const timers = await session.debug.timers().catch(() => null);
-        if (timers && timers.length === 0) break;
-      }
       if (step >= 2 && stableSteps >= 2) break;
     }
   }
