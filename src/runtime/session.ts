@@ -42,6 +42,13 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://*.twimg.com/*.woff2*",
 ] as const;
 
+const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
+function logTiming(label: string, startedMs: number, extra?: string): void {
+  if (!DEBUG_TIMING()) return;
+  const ms = Math.round(performance.now() - startedMs);
+  process.stderr.write(`[timing] ${label}: ${ms}ms${extra ? ` (${extra})` : ""}\n`);
+}
+
 export function normalizeClientLanguage(locale: string): string {
   const primary = locale.split("-")[0]?.trim().toLowerCase();
   return primary && primary.length > 0 ? primary : "en";
@@ -237,6 +244,7 @@ export class VirtualRuntime implements AsyncDisposable {
     const identity = this.identity;
     const defaultSeed =
       crypto.getRandomValues(new Uint32Array(1))[0] ?? (Date.now() >>> 0);
+    const tCreate = performance.now();
     const session = await createVirtual(
       {
         browser: this.options.browser,
@@ -255,6 +263,7 @@ export class VirtualRuntime implements AsyncDisposable {
       },
       this.options.virtualTransport,
     );
+    logTiming("boot.createVirtual", tCreate, `shared=${Boolean(this.options.virtualTransport)} bin=${bridgeBinaryPath ?? "auto"}`);
 
     const rulesToAdd: NetworkRule[] = [];
     if (this.options.blockHeavyAssets !== false) {
@@ -268,6 +277,7 @@ export class VirtualRuntime implements AsyncDisposable {
     if (this.options.networkRules) {
       rulesToAdd.push(...this.options.networkRules);
     }
+    const tRules = performance.now();
     if (rulesToAdd.length > 0) {
       const batchNetwork = session.network as {
         addRules?: (rules: NetworkRule[]) => Promise<void>;
@@ -279,24 +289,36 @@ export class VirtualRuntime implements AsyncDisposable {
       }
     }
 
+    logTiming("boot.addRules", tRules, `count=${rulesToAdd.length}`);
     if (initialState) {
       await session.importState(initialState);
     }
 
-    await session.goto(identity.origin);
+    const tGoto = performance.now();
+    const gotoRes = await session.goto(identity.origin);
+    logTiming("boot.goto", tGoto, `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`);
+    const tSnap = performance.now();
     let snapshot = await captureNetworkSnapshot(session);
+    let snapBytes = 0;
+    for (const b of snapshot.byUrl.values()) snapBytes += b.length;
+    logTiming("boot.snapshot", tSnap, `entries=${snapshot.entries.length} bytes=${snapBytes}`);
     const entryUrl = detectEntryUrlFromSnapshot(snapshot);
     const cachedDiscovery =
       this.options.cacheDir && entryUrl
         ? loadRuntimeDiscoveryCache(this.options.cacheDir, entryUrl)
         : null;
 
+    const tTx = performance.now();
     const tx = await createTxIdGenerator(session, {
       snapshot,
       ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
     });
+    logTiming("boot.createTxId", tTx, `cached=${Boolean(cachedDiscovery?.txModuleUrl)}`);
+    const tHydrate = performance.now();
     await this.settleHydration(session);
+    logTiming("boot.settleHydration", tHydrate);
 
+    const tPost = performance.now();
     if (cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath) {
       this.bearerToken = cachedDiscovery.bearerToken;
       this.guestActivatePath = cachedDiscovery.guestActivatePath;
@@ -314,6 +336,7 @@ export class VirtualRuntime implements AsyncDisposable {
       this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
     }
 
+    logTiming("boot.postDiscovery", tPost, `cached=${Boolean(cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath)}`);
     this.lastSnapshot = snapshot;
     this.entryUrl = entryUrl;
     this.cachedDiscovery = cachedDiscovery;

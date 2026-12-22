@@ -17,6 +17,13 @@ import { normalizeClientLanguage } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";
 import type { TxIdGenerator } from "./tx-id.ts";
 
+const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
+function logTiming(label: string, startedMs: number, extra?: string): void {
+  if (!DEBUG_TIMING()) return;
+  const ms = Math.round(performance.now() - startedMs);
+  process.stderr.write(`[timing] ${label}: ${ms}ms${extra ? ` (${extra})` : ""}\n`);
+}
+
 const DEFAULT_JF_VERSION = "JP-5";
 const MAX_CHALLENGE_STEPS = 8;
 
@@ -538,6 +545,7 @@ export async function loginWithCastleJetfuel(input: {
       input.cachedDiscovery?.bearerToken,
   );
 
+  const tCastleDiscover = performance.now();
   let discovery: CastleDiscovery;
   if (usedCachedCastle) {
     discovery = await discoverCastleAndAuth(session, {
@@ -610,6 +618,8 @@ export async function loginWithCastleJetfuel(input: {
     discovery = resolved;
   }
 
+  logTiming("castle.discover+warmup", tCastleDiscover, `cached=${usedCachedCastle} warmup=${needsGuestIdWarmup}`);
+  const tSdk = performance.now();
   let sdk: JsHandle;
   if (usedCachedCastle) {
     try {
@@ -652,6 +662,7 @@ export async function loginWithCastleJetfuel(input: {
   await session.input.moveMouse({ to: [560, 470], organic: true });
   await session.clock.advance(180);
 
+  logTiming("castle.import+configure+telemetry", tSdk);
   const mintCastleToken = async (): Promise<string> => {
     // Do NOT advance the virtual clock here. Castle's `createRequestToken` is bound to
     // the current document timeline; advancing it makes X reject `begin_login` with
@@ -718,16 +729,17 @@ export async function loginWithCastleJetfuel(input: {
     };
   };
 
+  const tLanding = performance.now();
   const landingUrl = "https://jf.x.com/onboarding/web/landing";
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
+  logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
   let passkeySessionToken: string | undefined;
   if (landing.actions.some((a) => a.includes("passkey_one_fa")) || landing.status === 200) {
+    const tPasskey = performance.now();
     const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
-    const [passkeyHeaders, passkeyCastleToken] = await Promise.all([
-      baseHeaders(passkeyUrl, "POST"),
-      mintCastleToken(),
-    ]);
+    const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+    const passkeyCastleToken = await mintCastleToken();
     const passkey = await fetchJetfuel(
       session,
       passkeyUrl,
@@ -742,15 +754,15 @@ export async function loginWithCastleJetfuel(input: {
       },
     );
     passkeySessionToken = passkey.uuids[0];
+    logTiming("castle.passkey_one_fa", tPasskey, `status=${passkey.status}`);
   }
 
   await session.clock.advance(450);
 
+  const tBegin = performance.now();
   const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
-  const [beginHeaders, beginCastleToken] = await Promise.all([
-    baseHeaders(beginUrl, "POST"),
-    mintCastleToken(),
-  ]);
+  const beginHeaders = await baseHeaders(beginUrl, "POST");
+  const beginCastleToken = await mintCastleToken();
   const begin = await fetchJetfuel(
     session,
     beginUrl,
@@ -765,6 +777,7 @@ export async function loginWithCastleJetfuel(input: {
       $castle_token: beginCastleToken,
     },
   );
+  logTiming("castle.begin_login", tBegin, `status=${begin.status}`);
 
   const sessionToken = begin.uuids[0];
   if (!sessionToken) {
