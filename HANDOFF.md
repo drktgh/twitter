@@ -8,6 +8,75 @@ Runtime dependency: `/home/drktgh/github/drktgh/virtual` (`castle-decoder` @ `c7
 
 ---
 
+## 0. BREAKTHROUGH — Two Exact Root Causes Confirmed in `@drktgh/virtual`
+
+Both blockers preventing live `https://x.com` React 19 hydration inside `@drktgh/virtual` are now **100% proven**. Apply both fixes directly in `/home/drktgh/github/drktgh/virtual` (no more investigation needed).
+
+### Root Cause #1: `document.getRootNode()` returns `undefined` (causes empty `0`-byte `<body>` / `15` elems)
+- **Where:** `/home/drktgh/github/drktgh/virtual/packages/bootstrap/src/dom/node.ts:1308`
+  ```ts
+  meth(NP, "getRootNode", (_node, st, options?: unknown) => {
+    const composed = Boolean((options as { readonly composed?: boolean } | undefined)?.composed);
+    const rootId = dom.getRootNode(st.nodeId, composed);
+    return st.helpers.wrapNode(rootId);
+  });
+  ```
+- **Why it breaks:** `meth(...)` looks up `nodeState` WeakMap; `document` (`nodeType === 9`) is **not** in `nodeState`, so **`document.getRootNode()` returns `undefined`** (while `document.body.getRootNode()` returns `document`).
+- **Exact crash chain inside React 19 `createRoot(document).render(...)`:**
+  1. `ou()` runs `$p(document)` and clears SSR `<head>` / `<body>` (leaving `bodyLen = 0`, `elems = 15`).
+  2. `af()` runs `Cu()` → `gm(document)` (`startup-vendor-c1bc6526a2ed1.js:17:30215`):
+     ```js
+     var t = e.getRootNode();
+     if (t.nodeType === 9 || t.nodeType === 11) return t;
+     ```
+  3. Reading `undefined.nodeType` throws `TypeError` **before** `root.current = finishedWork`.
+  4. `/home/drktgh/github/drktgh/virtual/packages/bootstrap/src/browser/message-channel.ts:109` has `catch { // Isolate onmessage errors so addEventListener listeners still run. }`, so the exception is **silently swallowed** (`uncaughtErrors = []`, `console.error = []`).
+- **Fix in `@drktgh/virtual`:**
+  - Define `getRootNode` on `Document.prototype` in `packages/bootstrap/src/dom/index.ts` (returning `this`), and guard `Node.prototype.getRootNode` in `packages/bootstrap/src/dom/node.ts:1308` so `this.nodeType === 9` returns `this`.
+- **Verified proof (patching only `Node.prototype.getRootNode` in-session):**
+  - `bodyLen`: `0` → **`8,285`**
+  - `elems`: `15` → **`145`**
+  - `scripts`: `4` → **`5`**
+  - `sheets`: `4` → **`8`**
+  - `rules`: `4,314` → **`5,187`**
+  - `title`: `""` → **`"X. It’s what’s happening / X"`**
+  - X.com automatically fetched `hashflags.json`, `jf.x.com/onboarding/web/landing`, `accounts.google.com/gsi/client`, and `jf.x.com/onboarding/web/actions/passkey_one_fa`.
+
+### Root Cause #2: Missing `"oninput" in document` makes React think `@drktgh/virtual` is IE8 (`mr.attachEvent is not a function`)
+- **Symptom after Root Cause #1 is patched:** X renders its `"Something went wrong / Try reloading"` Error Boundary (`uv` component).
+- **Exact error caught from React's `uv` Error Boundary:**
+  ```text
+  TypeError: mr.attachEvent is not a function
+      at Tr (https://abs.twimg.com/x-web/x-web/assets/startup-vendor-c1bc6526a2ed1.js:16:22124)
+  ```
+  triggered during `HTMLInputElement.focus()` → `focusin`.
+- **Exact React check at `startup-vendor-c1bc6526a2ed1.js:16:21700-22150`:**
+  ```js
+  xr = "oninput" in document;
+  if (!xr) {
+    var Sr = document.createElement("div");
+    Sr.setAttribute("oninput", "return;");
+    xr = typeof Sr.oninput == "function";
+  }
+  yr = xr && (!document.documentMode || 9 < document.documentMode);
+  ```
+- **Why it breaks:** `@drktgh/virtual` does not expose WHATWG `GlobalEventHandlers` `on*` IDL properties (`"oninput" in document === false`), so React sets `yr = false` (IE8 fallback) and calls `mr.attachEvent("onpropertychange", wr)` on `<input>` `focusin`!
+- **Fix in `@drktgh/virtual`:**
+  - Define standard WHATWG `GlobalEventHandlers` `on*` IDL accessor properties (defaulting to `null` and wiring to event listeners: `oninput`, `onchange`, `onbeforeinput`, `oninvalid`, `onreset`, `onselect`, `onsubmit`, `onclick`, `onfocus`, `onblur`, `onkeydown`, `onkeyup`, `onkeypress`, `onmousedown`, `onmouseup`, `onmousemove`, `onpointer*`, `onscroll`, `onwheel`, `onload`, `onerror`, etc.) on `Document.prototype`, `HTMLElement.prototype`, and `Window.prototype` in `packages/bootstrap/src/dom/`.
+
+### Exact Next-Agent Execution Checklist
+1. Apply Root Cause #1 (`getRootNode` on `Document.prototype` + guard in `node.ts:1308`) and Root Cause #2 (WHATWG `GlobalEventHandlers` `on*` IDL accessors on `Document.prototype`, `HTMLElement.prototype`, `Window.prototype`) in `/home/drktgh/github/drktgh/virtual/packages/bootstrap/src/dom/`.
+2. Add unit tests in `/home/drktgh/github/drktgh/virtual` asserting `document.getRootNode() === document` and `"oninput" in document === true`.
+3. Rebuild in `/home/drktgh/github/drktgh/virtual`:
+   ```sh
+   bun run build:bootstrap && cargo build --release --bin virtual_bridge
+   ```
+4. Re-check live `https://x.com` hydration (`elems` should reach `~317`, `sheets ~9`, zero `"Something went wrong"` Error Boundary, Castle token size matching Chrome `~7,165–7,345` chars).
+5. Re-test Arena slots A, B, C, D in `/home/drktgh/github/drktgh/twitter` (one attempt per slot, spaced `>= 5s`, always call `await client.close()`, never print `.env`/secrets).
+6. Only if A or D still fail after full `~317`-element hydration: align `z3e()` paint wait (`rAF` + `setTimeout`), step pacing (`2.2s–4s` / `3.5s–4.5s`), Chrome 159 UA/CH preset, and update `virtual/apps/com/x/www/decrypt.ts` for `zJANVSRR` + `Cr` marker.
+
+---
+
 ## 1. Current State & Fixes Applied in This Commit
 
 Five concrete pipeline/hygiene bugs were identified and fixed before handoff:
