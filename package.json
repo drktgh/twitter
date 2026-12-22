@@ -15,6 +15,7 @@
     "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts",
     "codegen": "bun run scripts/codegen.ts",
     "arena": "bun run scripts/arena.ts",
+    "arena:check": "bun run scripts/check-accounts.ts",
     "arena:infer": "bun run scripts/infer-types.ts"
   },
   "dependencies": {
