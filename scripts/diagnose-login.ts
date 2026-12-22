@@ -15,7 +15,7 @@ import {
   type VirtualRuntimeOptions,
 } from "../src/runtime/session.ts";
 
-type VariantName = "baseline" | "no-block" | "no-cache" | "fresh-bridge";
+type VariantName = "baseline" | "legacy-landing" | "no-block" | "no-cache" | "fresh-bridge";
 
 interface ClockProbe {
   readonly v8DateNow: number;
@@ -43,6 +43,8 @@ interface JetfuelProbeStep {
   readonly decoded: JetfuelDecodedStep;
   readonly castleToken?: {
     readonly length: number;
+    readonly prefix: string;
+    readonly payloadLen: number;
     readonly decodedBytes: number;
     readonly headerHex: string;
     readonly validBase64Url: boolean;
@@ -126,15 +128,20 @@ function base64ToBytes(b64: string): Uint8Array {
 
 function inspectCastleToken(token: string): {
   readonly length: number;
+  readonly prefix: string;
+  readonly payloadLen: number;
   readonly decodedBytes: number;
   readonly headerHex: string;
   readonly validBase64Url: boolean;
 } {
-  const validBase64Url = /^[A-Za-z0-9+/_-]+={0,2}$/.test(token);
+  const pipeIdx = token.indexOf("|");
+  const prefix = pipeIdx >= 0 ? token.slice(0, pipeIdx) : "";
+  const payload = pipeIdx >= 0 ? token.slice(pipeIdx + 1) : token;
+  const validBase64Url = /^[A-Za-z0-9+/_-]+={0,2}$/.test(payload);
   let decodedBytes = 0;
   let headerHex = "";
   try {
-    const norm = token.replace(/-/g, "+").replace(/_/g, "/");
+    const norm = payload.replace(/-/g, "+").replace(/_/g, "/");
     const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
     const bytes = base64ToBytes(padded);
     decodedBytes = bytes.length;
@@ -144,7 +151,7 @@ function inspectCastleToken(token: string): {
   } catch {
     headerHex = "<decode-error>";
   }
-  return { length: token.length, decodedBytes, headerHex, validBase64Url };
+  return { length: token.length, prefix, payloadLen: payload.length, decodedBytes, headerHex, validBase64Url };
 }
 
 async function probeClock(session: VirtualSession): Promise<ClockProbe> {
@@ -349,6 +356,17 @@ async function runDiagnostic(
 
     const sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
     await using _sdkGuard: JsHandle = sdk;
+    if (variant !== "legacy-landing") {
+      await session.eval(
+        `(() => {
+          try {
+            if (location.pathname === "/" || location.pathname === "") {
+              history.replaceState(null, "", "/i/flow/login");
+            }
+          } catch {}
+        })()`,
+      );
+    }
     await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
     // Exact same organic telemetry as loginWithCastleJetfuel
@@ -436,7 +454,10 @@ async function runDiagnostic(
       };
     };
 
-    const landingUrl = "https://jf.x.com/onboarding/web/landing";
+    const useLegacyLanding = variant === "legacy-landing";
+    const landingUrl = useLegacyLanding
+      ? "https://jf.x.com/onboarding/web/landing"
+      : "https://jf.x.com/onboarding/web?mode=login";
     const landing = await fetchJetfuelWithTrace(
       session,
       landingUrl,
@@ -460,14 +481,18 @@ async function runDiagnostic(
           "content-type": "application/x-www-form-urlencoded",
         },
         {
-          form_id: "landing",
+          ...(useLegacyLanding ? { form_id: "landing" } : {}),
           $castle_token: passkeyCastleToken,
         },
       );
       passkeySessionToken = passkeyStep.decoded.uuids[0];
     }
 
-    await session.clock.advance(450);
+    if (useLegacyLanding) {
+      await session.clock.advance(450);
+    } else {
+      await sleep(450);
+    }
     clocks.preBegin = await probeClock(session);
 
     const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
@@ -579,7 +604,7 @@ function printRun(run: DiagnosticRun): void {
     );
     if (step.castleToken) {
       console.log(
-        `    castleToken: len=${step.castleToken.length} bytes=${step.castleToken.decodedBytes} b64url=${step.castleToken.validBase64Url} hdr=[${step.castleToken.headerHex}]`,
+        `    castleToken: len=${step.castleToken.length} prefix=${step.castleToken.prefix || "(none)"} payloadLen=${step.castleToken.payloadLen} bytes=${step.castleToken.decodedBytes} b64url=${step.castleToken.validBase64Url} hdr=[${step.castleToken.headerHex}]`,
       );
     }
     if (step.formSummary) {
@@ -629,7 +654,7 @@ if (accounts.length === 0) {
 }
 
 const variants: readonly VariantName[] = runVariants
-  ? ["baseline", "no-block", "no-cache", "fresh-bridge"]
+  ? ["baseline", "legacy-landing", "no-block", "no-cache", "fresh-bridge"]
   : ["baseline"];
 
 const sharedBridge = createSharedVirtualTransport();

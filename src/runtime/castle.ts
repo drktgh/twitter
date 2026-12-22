@@ -638,6 +638,16 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   await using _sdkGuard: JsHandle = sdk;
+  // Align document location with X's real /i/flow/login route before Castle initializes.
+  await session.eval(
+    `(() => {
+      try {
+        if (location.pathname === "/" || location.pathname === "") {
+          history.replaceState(null, "", "/i/flow/login");
+        }
+      } catch {}
+    })()`,
+  );
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
   // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.
@@ -664,9 +674,30 @@ export async function loginWithCastleJetfuel(input: {
 
   logTiming("castle.import+configure+telemetry", tSdk);
   const mintCastleToken = async (): Promise<string> => {
-    // Do NOT advance the virtual clock here. Castle's `createRequestToken` is bound to
-    // the current document timeline; advancing it makes X reject `begin_login` with
-    // the misleading "We've temporarily limited your login" error.
+    // Mirror X's startup-dynamic wrapper (B3e): yield one animation frame + macrotask
+    // (capped at 100ms) without advancing the virtual clock before minting the token.
+    await session.evalAsync(
+      `async () => {
+        if (document.hidden || typeof requestAnimationFrame !== "function") return;
+        await new Promise((resolve) => {
+          let rafId = null;
+          let timerId = null;
+          const done = () => {
+            if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+            if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+            clearTimeout(fallback);
+            resolve(undefined);
+          };
+          const fallback = setTimeout(done, 100);
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            timerId = setTimeout(done, 0);
+          });
+        });
+      }`,
+      [],
+      { maxWaitMs: 5_000 },
+    ).catch(() => undefined);
     return sdk.callAsync<string>("createRequestToken");
   };
 
@@ -706,11 +737,7 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   const baseHeaders = async (url: string, method: "GET" | "POST"): Promise<Record<string, string>> => {
-    const [cookiesNow, txId] = await Promise.all([
-      session.debug.cookies() as Promise<readonly CookieRecord[]>,
-      tx.generateForUrl(url, method),
-    ]);
-    const ct0Now = cookiesNow.find((c) => c.name === "ct0")?.value;
+    const txId = await tx.generateForUrl(url, method);
     return {
       accept: "*/*",
       "accept-language": input.locale.toLowerCase(),
@@ -720,7 +747,6 @@ export async function loginWithCastleJetfuel(input: {
       referer: "https://x.com/",
       timezone: input.timezone,
       "x-client-transaction-id": txId,
-      ...(ct0Now ? { "x-csrf-token": ct0Now } : {}),
       "x-guest-token": guestToken,
       "x-jf-client-theme": "light",
       "x-jf-v": discovery.jfVersion,
@@ -730,7 +756,7 @@ export async function loginWithCastleJetfuel(input: {
   };
 
   const tLanding = performance.now();
-  const landingUrl = "https://jf.x.com/onboarding/web/landing";
+  const landingUrl = "https://jf.x.com/onboarding/web?mode=login";
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
@@ -749,7 +775,6 @@ export async function loginWithCastleJetfuel(input: {
         "content-type": "application/x-www-form-urlencoded",
       },
       {
-        form_id: "landing",
         $castle_token: passkeyCastleToken,
       },
     );
@@ -757,7 +782,8 @@ export async function loginWithCastleJetfuel(input: {
     logTiming("castle.passkey_one_fa", tPasskey, `status=${passkey.status}`);
   }
 
-  await session.clock.advance(450);
+  // Real wall-clock pause between passkey_one_fa and begin_login (no virtual clock skew).
+  await new Promise((r) => setTimeout(r, 450));
 
   const tBegin = performance.now();
   const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
