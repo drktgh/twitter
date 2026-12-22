@@ -58,6 +58,27 @@ export function normalizeClientLanguage(locale: string): string {
   return primary && primary.length > 0 ? primary : "en";
 }
 
+function computeTimezoneOffsetMinutes(timeZone: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "shortOffset",
+    }).formatToParts(new Date());
+    const tzName = parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+    if (tzName === "GMT" || tzName === "UTC") return 0;
+    const match = tzName.match(/^GMT([+-])(\d{1,2})(?::?(\d{2}))?$/i);
+    if (match) {
+      const sign = match[1] === "+" ? -1 : 1; // Date.getTimezoneOffset() is UTC - local
+      const hours = Number(match[2] ?? 0);
+      const mins = Number(match[3] ?? 0);
+      return sign * (hours * 60 + mins);
+    }
+  } catch {
+    // Fall back to host timezone offset if Intl cannot parse the requested zone.
+  }
+  return new Date().getTimezoneOffset();
+}
+
 /**
  * Spawn a reusable `virtual_bridge` transport that can be passed via `virtualTransport`
  * across multiple {@link VirtualRuntime} / `TwitterClient` instances to share V8 bytecode
@@ -237,7 +258,7 @@ export class VirtualRuntime implements AsyncDisposable {
     );
     const profileOverrides: ProfileOverrides = {
       timezone: this.options.timezone,
-      timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+      timezoneOffsetMinutes: computeTimezoneOffsetMinutes(this.options.timezone),
       language: this.options.locale,
       languages,
       webglVendor: "Google Inc. (Intel)",
@@ -401,17 +422,14 @@ export class VirtualRuntime implements AsyncDisposable {
   }
 
   async settleHydration(session: VirtualSession, maxSteps = 12): Promise<void> {
-    const runTimers = async (): Promise<void> => {
-      if (typeof session.clock.runAllTimers === "function") {
-        await session.clock.runAllTimers();
-      }
-    };
-    await runTimers();
+    // Never call `runAllTimers()` here: X schedules 30-minute background timers,
+    // which would fast-forward V8's `Date.now()` +30 minutes into the future and
+    // trigger Castle timestamp-skew rejections on `begin_login`. Bounded `advance(500)`
+    // steps flush React hydration & stylesheet timers while keeping wall-clock drift near 0.
     let previous = "";
     let stableSteps = 0;
     for (let step = 0; step < maxSteps; step += 1) {
       await session.clock.advance(500);
-      await runTimers();
       const signature = await session.eval<string>(`(() => {
         const sheets = document.styleSheets;
         let rules = 0;

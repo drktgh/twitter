@@ -318,7 +318,7 @@ describe("adaptable runtime & AST-first discovery", () => {
     });
     await rt.settleHydration(session, 12);
     expect(ticks).toBe(3);
-    expect(timerRuns).toBe(4);
+    expect(timerRuns).toBe(0);
   });
 
   test("build-hash RuntimeDiscoveryCache hits on matching entryUrl and auto-invalidates on deploy", () => {

@@ -130,7 +130,7 @@ function inspectCastleToken(token: string): {
   readonly headerHex: string;
   readonly validBase64Url: boolean;
 } {
-  const validBase64Url = /^[A-Za-z0-9_-]+={0,2}$/.test(token);
+  const validBase64Url = /^[A-Za-z0-9+/_-]+={0,2}$/.test(token);
   let decodedBytes = 0;
   let headerHex = "";
   try {
@@ -292,7 +292,7 @@ async function runDiagnostic(
 ): Promise<DiagnosticRun> {
   const started = performance.now();
   const locale = "en-US";
-  const timezone = "America/Los_Angeles";
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
   const clientLang = normalizeClientLanguage(locale);
   const fullLocaleHeader = locale.toLowerCase();
 
