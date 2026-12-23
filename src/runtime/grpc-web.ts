@@ -1,6 +1,5 @@
 import { TwitterApiError } from "../errors.ts";
 import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
-import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type { RestCallOptions, TransportResponse } from "../types.ts";
 
 /** Canonical gRPC-Web service names discovered from live `x-web` & federated `xchat` bundles. */

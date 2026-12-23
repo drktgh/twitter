@@ -96,13 +96,13 @@ describe("structured logger", () => {
     const err = new TwitterApiError("Login failed for a@b.com", {
       status: 403,
       url: "https://x.com/i/api/test",
-      rateLimit: { limit: 50, remaining: 49, resetAt: null },
+      rateLimit: { limit: 50, remaining: 49, resetAt: null, retryAfterMs: null },
     });
     const obj = serializeError(err);
     expect(obj.name).toBe("TwitterApiError");
     expect(obj.status).toBe(403);
     expect(obj.message).toBe("Login failed for [REDACTED_EMAIL]");
-    expect(obj.rateLimit).toEqual({ limit: 50, remaining: 49, resetAt: null });
+    expect(obj.rateLimit).toEqual({ limit: 50, remaining: 49, resetAt: null, retryAfterMs: null });
   });
 
   test("writes valid NDJSON records to filePath", () => {
