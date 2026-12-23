@@ -415,6 +415,8 @@ export class VirtualRuntime implements AsyncDisposable {
 
     this.session = session;
     this.tx = tx;
+    await session.clock.sync?.();
+    this.logger.debug({ phase: "boot", hydrated: this.hydrated }, "boot complete and clock synced");
     await this.syncCookies();
     return { session, tx };
   }

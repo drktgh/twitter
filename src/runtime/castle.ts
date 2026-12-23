@@ -678,6 +678,8 @@ export async function loginWithCastleJetfuel(input: {
   await session.clock.advance(250);
   await session.input.moveMouse({ to: [560, 470], organic: true });
   await session.clock.advance(100);
+  await session.clock.sync?.();
+  log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
   logTiming("castle.import+configure+telemetry", tSdk);
   const mintCastleToken = async (): Promise<string> => {

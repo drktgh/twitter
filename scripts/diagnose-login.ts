@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import type { CookieRecord, JsHandle, NetworkLogEntry, VirtualSession } from "@drktgh/virtual";
 import { loadArenaEnvConfig, type ArenaAccountConfig } from "../src/arena/index.ts";
-import { createLogger, parseLogLevel } from "../src/logger.ts";
+import { createLogger, noopLogger, parseLogLevel, type TwitterLogger } from "../src/logger.ts";
 import {
   decodeJetfuelResponse,
   discoverCastleAndAuth,
@@ -297,6 +297,7 @@ async function runDiagnostic(
   acc: ArenaAccountConfig,
   variant: VariantName,
   sharedBridge: ReturnType<typeof createSharedVirtualTransport>,
+  log: TwitterLogger = noopLogger,
 ): Promise<DiagnosticRun> {
   const started = performance.now();
   const locale = "en-US";
@@ -312,17 +313,21 @@ async function runDiagnostic(
     ...(variant !== "no-cache" ? { cacheDir: ".cache", cacheResponses: true } : { cacheResponses: false }),
     ...(variant === "no-block" ? { blockHeavyAssets: false } : { blockHeavyAssets: true }),
     ...(variant !== "fresh-bridge" ? { virtualTransport: sharedBridge } : {}),
+    logger: log.child({ module: "session" }),
   };
 
   const runtime = new VirtualRuntime(runtimeOpts);
   const clocks: Record<string, ClockProbe> = {};
 
   try {
+    log.info({ locale, timezone, variant }, "diagnostic slot start");
     const { session, tx } = await runtime.ensureBooted();
     clocks.postBoot = await probeClock(session);
+    log.debug({ phase: "postBoot", clock: clocks.postBoot }, "boot finished");
     await runtime.ensureHydrated();
     clocks.postHydrate = await probeClock(session);
     const domAfterHydrate = await probeDom(session);
+    log.debug({ phase: "postHydrate", clock: clocks.postHydrate, dom: domAfterHydrate }, "hydration finished");
 
     const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
     const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
@@ -393,7 +398,9 @@ async function runDiagnostic(
     await session.clock.advance(250);
     await session.input.moveMouse({ to: [560, 470], organic: true });
     await session.clock.advance(100);
+    await session.clock.sync?.();
     clocks.postTelemetry = await probeClock(session);
+    log.debug({ phase: "postTelemetry", clock: clocks.postTelemetry, usedCachedCastle, needsGuestIdWarmup }, "telemetry finished");
 
     if (!guestToken) {
       const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
@@ -468,6 +475,18 @@ async function runDiagnostic(
       await baseHeaders(landingUrl, "GET"),
     );
 
+    log.debug(
+      {
+        step: "landing",
+        status: landing.status,
+        elapsedMs: landing.elapsedMs,
+        bodyBytes: landing.bodyBytes,
+        kind: landing.decoded.kind,
+        cookiesBeforeLanding,
+        cfRay: landing.responseHeaders["cf-ray"],
+      },
+      "jetfuel landing complete",
+    );
     if (useLegacyLanding) {
       await session.clock.advance(450);
     } else {
@@ -493,6 +512,21 @@ async function runDiagnostic(
       },
     );
 
+    log.debug(
+      {
+        step: "begin_login",
+        status: begin.status,
+        elapsedMs: begin.elapsedMs,
+        bodyBytes: begin.bodyBytes,
+        kind: begin.decoded.kind,
+        error: begin.decoded.error,
+        castleLen: begin.castleToken?.length ?? 0,
+        preBeginClock: clocks.preBegin,
+        cfRay: begin.responseHeaders["cf-ray"],
+        rateLimitRemaining: begin.responseHeaders["x-rate-limit-remaining"],
+      },
+      "jetfuel begin_login complete",
+    );
     const cookiesAfterBegin = summarizeCookies(
       (await session.debug.cookies()) as readonly CookieRecord[],
     );
@@ -708,7 +742,8 @@ try {
         await sleep(paceMs);
       }
       first = false;
-      const res = await runDiagnostic(acc, variant, sharedBridge);
+      const slotLog = diagLog.child({ slot: acc.slot, username: acc.username, variant });
+      const res = await runDiagnostic(acc, variant, sharedBridge, slotLog);
       runs.push(res);
       printRun(res);
     }
