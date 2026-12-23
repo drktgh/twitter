@@ -659,9 +659,11 @@ export async function loginWithCastleJetfuel(input: {
   log.debug({ phase: "pre-begin", elapsedMs: loginElapsed() }, "castle clock synced");
   log.debug({ phase: "pre-telemetry" }, "castle clock synced");
   await session.input.moveMouse({ to: [420, 310], organic: true });
-  await session.clock.advance(200);
+  await new Promise((r) => setTimeout(r, 200));
+  await session.clock.sync?.();
   await session.input.moveMouse({ to: [540, 410], organic: true });
-  await session.clock.advance(150);
+  await new Promise((r) => setTimeout(r, 150));
+  await session.clock.sync?.();
   await session.eval(
     `(() => {
       const inp = document.createElement("input");
@@ -675,9 +677,10 @@ export async function loginWithCastleJetfuel(input: {
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
-  await session.clock.advance(250);
+  await new Promise((r) => setTimeout(r, 250));
+  await session.clock.sync?.();
   await session.input.moveMouse({ to: [560, 470], organic: true });
-  await session.clock.advance(100);
+  await new Promise((r) => setTimeout(r, 100));
   await session.clock.sync?.();
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 

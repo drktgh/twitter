@@ -379,9 +379,11 @@ async function runDiagnostic(
     // Sync virtual clock after SDK import/configure, then emit organic telemetry matching loginWithCastleJetfuel
     await session.clock.sync?.();
     await session.input.moveMouse({ to: [420, 310], organic: true });
-    await session.clock.advance(200);
+    await sleep(200);
+    await session.clock.sync?.();
     await session.input.moveMouse({ to: [540, 410], organic: true });
-    await session.clock.advance(150);
+    await sleep(150);
+    await session.clock.sync?.();
     await session.eval(
       `(() => {
         const inp = document.createElement("input");
@@ -395,9 +397,10 @@ async function runDiagnostic(
         inp.dispatchEvent(new Event("input", { bubbles: true }));
       })()`,
     );
-    await session.clock.advance(250);
+    await sleep(250);
+    await session.clock.sync?.();
     await session.input.moveMouse({ to: [560, 470], organic: true });
-    await session.clock.advance(100);
+    await sleep(100);
     await session.clock.sync?.();
     clocks.postTelemetry = await probeClock(session);
     log.debug({ phase: "postTelemetry", clock: clocks.postTelemetry, usedCachedCastle, needsGuestIdWarmup }, "telemetry finished");

@@ -435,7 +435,7 @@ export class VirtualRuntime implements AsyncDisposable {
         this.cachedDiscovery?.bearerToken,
     );
     if (warmCache && !force) {
-      await this.settleHydration(this.session, 2, 250);
+      await this.settleHydration(this.session, 1, 100);
     } else {
       await this.settleHydration(this.session, 6, 350);
     }
