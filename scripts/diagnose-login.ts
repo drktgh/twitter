@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import type { CookieRecord, JsHandle, NetworkLogEntry, VirtualSession } from "@drktgh/virtual";
 import { loadArenaEnvConfig, type ArenaAccountConfig } from "../src/arena/index.ts";
+import { createLogger, parseLogLevel } from "../src/logger.ts";
 import {
   decodeJetfuelResponse,
   discoverCastleAndAuth,
@@ -615,11 +616,72 @@ function printComparison(runs: readonly DiagnosticRun[]): void {
   }
 }
 
+
+function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
+  const passed = runs.filter((r) => r.ok);
+  const failed = runs.filter((r) => !r.ok);
+  if (passed.length === 0 || failed.length === 0) return;
+
+  const extract = (r: DiagnosticRun): Record<string, string> => ({
+    cachedHit: String(r.discovery.cachedHit),
+    usedGuestIdWarmup: String(r.discovery.usedGuestIdWarmup),
+    domReadyState: r.domAfterHydrate.readyState,
+    domScripts: String(r.domAfterHydrate.scripts),
+    domStylesheets: String(r.domAfterHydrate.stylesheets),
+    domBodyLen: String(r.domAfterHydrate.bodyHtmlLen),
+    driftPreBeginMs: String(r.clocks.preBegin?.driftMs ?? "n/a"),
+    cookiesBefore: String(r.cookiesBeforeLanding.length),
+    cookiesAfter: String(r.cookiesAfterBegin.length),
+    netTotal: String(r.networkSummary.total),
+    netBlocked: String(r.networkSummary.blocked),
+    netNon2xx: String(r.networkSummary.non2xx),
+    passkeyUuid: String(Boolean(r.steps.passkey?.decoded.uuids[0])),
+    castleLen: String(r.steps.begin.castleToken?.length ?? 0),
+    castlePrefix: r.steps.begin.castleToken?.prefix ?? "",
+    beginStatus: String(r.steps.begin.status),
+    rateLimitRemaining: r.steps.begin.responseHeaders["x-rate-limit-remaining"] ?? "n/a",
+  });
+
+  const keys = Object.keys(extract(runs[0]!));
+  const diffs: Array<{ key: string; passVals: string; failVals: string }> = [];
+  for (const key of keys) {
+    const passSet = new Set(passed.map((r) => extract(r)[key]!));
+    const failSet = new Set(failed.map((r) => extract(r)[key]!));
+    const allSame =
+      passSet.size === 1 && failSet.size === 1 && [...passSet][0] === [...failSet][0];
+    if (!allSame) {
+      diffs.push({
+        key,
+        passVals: [...passSet].sort().join(", "),
+        failVals: [...failSet].sort().join(", "),
+      });
+    }
+  }
+
+  console.log(`\n=== PASS (${passed.map((r) => r.slot).join(",")}) vs FAIL (${failed.map((r) => r.slot).join(",")}) DIFF ===`);
+  if (diffs.length === 0) {
+    console.log("  No structural differences across tracked diagnostic fields.");
+    return;
+  }
+  for (const d of diffs) {
+    console.log(`  ${d.key.padEnd(20)} | pass=[${d.passVals}] | fail=[${d.failVals}]`);
+  }
+}
+
 const envPath = getFlag("--env") ?? ".env";
 const slotFilter = parseSlots();
 const runVariants = hasFlag("--variants");
 const paceMs = Number(getFlag("--pace") ?? "3000");
 const jsonOut = getFlag("--json");
+const logLevel = parseLogLevel(getFlag("--log-level") ?? process.env.TWITTER_LOG_LEVEL, "silent");
+const logFile = getFlag("--log-file") ?? process.env.TWITTER_LOG_FILE;
+const logFormat = (getFlag("--log-format") ?? process.env.TWITTER_LOG_FORMAT) === "json" ? "json" : "pretty";
+const diagLog = createLogger({
+  level: logLevel,
+  format: logFormat,
+  ...(logFile ? { filePath: logFile } : {}),
+  bindings: { module: "diagnose" },
+});
 
 const cfg = loadArenaEnvConfig(envPath);
 const accounts = slotFilter
@@ -656,6 +718,10 @@ try {
 }
 
 printComparison(runs);
+printPassFailDiff(runs);
+for (const r of runs) {
+  diagLog.info({ slot: r.slot, variant: r.variant, ok: r.ok, totalMs: r.totalMs, driftMs: r.clocks.preBegin?.driftMs, blocked: r.networkSummary.blocked, non2xx: r.networkSummary.non2xx, error: r.error }, "diagnostic run complete");
+}
 
 if (jsonOut) {
   writeFileSync(jsonOut, `${JSON.stringify(runs, null, 2)}\n`, "utf8");

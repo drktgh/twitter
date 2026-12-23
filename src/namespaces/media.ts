@@ -86,6 +86,7 @@ async function withRetries<T>(
 }
 
 export function createMediaNamespace(core: ClientCore): MediaNamespace {
+  const log = core.logger;
   const ns: MediaNamespace = {
     async upload(input, options) {
       throwIfAborted(options.signal);
@@ -95,6 +96,7 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
         options.chunkSizeBytes ?? (isVideo ? DEFAULT_VIDEO_CHUNK_SIZE : DEFAULT_CHUNK_SIZE);
       const category = options.category ?? inferCategory(options.mimeType);
       const uploadPath = options.useV2 ? "/i/media/upload2.json" : "/i/media/upload.json";
+      log.debug({ uploadPath, totalBytes: bytes.byteLength, mimeType: options.mimeType, category: options.category }, "media upload INIT");
       const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
 
       const initRaw = await withRetries(
@@ -118,6 +120,7 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       const mediaIdVal = getPath(initRaw, "media_id_string") ?? getPath(initRaw, "media_id");
       const mediaId =
         typeof mediaIdVal === "string" || typeof mediaIdVal === "number" ? String(mediaIdVal) : "";
+      log.debug({ mediaId, uploadPath }, "media upload INIT complete");
       if (!mediaId) {
         throw new TwitterApiError("Media upload INIT did not return media_id_string", {
           status: 500,

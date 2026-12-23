@@ -1,4 +1,5 @@
 import { TwitterError } from "../errors.ts";
+import { noopLogger, type TwitterLogger } from "../logger.ts";
 import type { TransportRequest, TwitterTransport } from "../types.ts";
 
 /** Thrown when an Arena mutation attempts to target a user, tweet, list, or conversation outside the allowed group. */
@@ -231,13 +232,26 @@ function assertRequestSafe(req: TransportRequest, guard: ArenaGroupGuard): void 
 export function wrapGuardedTransport(
   transport: TwitterTransport,
   guard: ArenaGroupGuard,
+  logger: TwitterLogger = noopLogger,
 ): TwitterTransport {
   return {
     get isAuthenticated(): boolean {
       return transport.isAuthenticated;
     },
     async request(req) {
-      assertRequestSafe(req, guard);
+      try {
+        assertRequestSafe(req, guard);
+      } catch (err) {
+        logger.warn(
+          {
+            method: req.method,
+            url: req.url,
+            reason: err instanceof Error ? err.message : String(err),
+          },
+          "arena guard blocked request",
+        );
+        throw err;
+      }
       return transport.request(req);
     },
     ...(transport.signRequestHeaders

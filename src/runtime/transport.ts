@@ -1,5 +1,6 @@
 import type { StorageState } from "@drktgh/virtual";
 import { TwitterAuthError, parseRateLimitHeaders } from "../errors.ts";
+import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type {
   TransportMultipartField,
   TransportRequest,
@@ -83,9 +84,11 @@ function serializeMultipart(fields: readonly TransportMultipartField[]): Seriali
  */
 export class VirtualTwitterTransport implements TwitterTransport {
   readonly runtime: VirtualRuntime;
+  private readonly logger: TwitterLogger;
 
-  constructor(runtime: VirtualRuntime) {
+  constructor(runtime: VirtualRuntime, logger?: TwitterLogger) {
     this.runtime = runtime;
+    this.logger = (logger ?? runtime.logger ?? noopLogger).child({ module: "transport" });
   }
 
   get isAuthenticated(): boolean {
@@ -93,7 +96,19 @@ export class VirtualTwitterTransport implements TwitterTransport {
   }
 
   async request(req: TransportRequest): Promise<TransportResponse> {
-    return this.execute(req, true);
+    const elapsed = startTimer();
+    const resp = await this.execute(req, true);
+    this.logger.trace(
+      {
+        method: req.method,
+        url: req.url,
+        status: resp.status,
+        ok: resp.ok,
+        elapsedMs: elapsed(),
+      },
+      "transport request complete",
+    );
+    return resp;
   }
 
   /** Sign headers (Bearer, CSRF/guest, `x-client-transaction-id`, `cookie`) for native streaming/WS. */
@@ -124,13 +139,24 @@ export class VirtualTwitterTransport implements TwitterTransport {
     } else if (!headers["x-guest-token"]) {
       headers["x-guest-token"] = await this.runtime.ensureGuestToken();
     }
-    if (req.signTransactionId !== false && !headers["x-client-transaction-id"]) {
+    const signedTxId = req.signTransactionId !== false && !headers["x-client-transaction-id"];
+    if (signedTxId) {
       headers["x-client-transaction-id"] = await tx.generateForUrl(req.url, req.method);
     }
     if (!headers.cookie) {
       const cookieHeader = await this.runtime.getCookieHeaderForUrl(req.url);
       if (cookieHeader) headers.cookie = cookieHeader;
     }
+    this.logger.trace(
+      {
+        method: req.method,
+        url: req.url,
+        authMode: this.runtime.isAuthenticated ? "oauth2" : "guest",
+        signedTxId,
+        hasCookieHeader: Boolean(headers.cookie),
+      },
+      "request headers signed",
+    );
     return headers;
   }
 

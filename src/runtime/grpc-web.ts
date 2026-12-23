@@ -1,4 +1,6 @@
 import { TwitterApiError } from "../errors.ts";
+import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
+import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type { RestCallOptions, TransportResponse } from "../types.ts";
 
 /** Canonical gRPC-Web service names discovered from live `x-web` & federated `xchat` bundles. */
@@ -31,6 +33,7 @@ export interface GrpcWebCallOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
   readonly requireAuth?: boolean;
+  readonly logger?: TwitterLogger;
 }
 
 export interface GrpcWebRestCaller {
@@ -115,6 +118,8 @@ export async function callGrpcWeb(
   caller: GrpcWebRestCaller,
   options: GrpcWebCallOptions,
 ): Promise<DecodedGrpcWebResponse> {
+  const log = options.logger ?? noopLogger;
+  const elapsed = startTimer();
   const format = options.format ?? (options.body instanceof Uint8Array ? "proto" : "json");
   const rawPayload =
     options.body instanceof Uint8Array
@@ -158,6 +163,18 @@ export async function callGrpcWeb(
         : 0;
   const effectiveMessage = decoded.message ?? headerMsgRaw ?? null;
 
+  log.debug(
+    {
+      service: options.service,
+      method: options.method,
+      format,
+      payloadBytes: rawPayload.byteLength,
+      httpStatus: resp.status,
+      grpcStatus: effectiveStatus,
+      elapsedMs: elapsed(),
+    },
+    "grpc-web response",
+  );
   if (Number.isFinite(effectiveStatus) && effectiveStatus !== 0) {
     throw new TwitterApiError(
       effectiveMessage ?? `gRPC-Web ${options.service}/${options.method} failed with status ${effectiveStatus}`,

@@ -5,6 +5,7 @@ import { TwitterClient } from "../client.ts";
 import { createSharedVirtualTransport } from "../runtime/session.ts";
 import type { XApiCatalog } from "../discovery/catalog/index.ts";
 import { TwitterApiError } from "../errors.ts";
+import { resolveLogger, serializeError, startTimer, type LogLevel, type TwitterLogger } from "../logger.ts";
 import type { ViewerStanding } from "../namespaces/authority.ts";
 import type { TwitterTransport } from "../types.ts";
 import { ArenaGroupGuard, ArenaSafetyError, wrapGuardedTransport } from "./guard.ts";
@@ -131,6 +132,8 @@ export interface RunArenaOptions {
   readonly freeAccountsOnly?: boolean;
   /** Optional shared `@drktgh/virtual` bridge transport reused across all live Arena slots. */
   readonly virtualTransport?: VirtualRpcTransport;
+  readonly logger?: TwitterLogger;
+  readonly logLevel?: LogLevel;
 }
 
 function unquoteEnvValue(raw: string): string {
@@ -207,6 +210,18 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   const dryRun = options.dryRun ?? false;
   const freeAccountsOnly = options.freeAccountsOnly ?? true;
 
+  const runId = new Date().toISOString().replace(/[:.]/g, "-");
+  const log = resolveLogger(options.logger, options.logLevel, { module: "arena", runId });
+  log.info(
+    {
+      accounts: options.accounts.map((a) => ({ slot: a.slot, username: a.username })),
+      pacingMs,
+      readOnly,
+      dryRun,
+      freeAccountsOnly,
+    },
+    "arena run start",
+  );
   const guard = new ArenaGroupGuard();
   const recorder = new FlightRecorder({ capturesDir: dryRun ? null : capturesDir });
   const handles: Partial<Record<ArenaSlot, ArenaAccountHandle>> = {};
@@ -231,13 +246,17 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   };
 
   const bootAccount = async (acc: ArenaAccountConfig): Promise<void> => {
+    const slotLog = log.child({ slot: acc.slot, username: acc.username });
+    const bootElapsed = startTimer();
+    slotLog.info("slot boot start");
     let baseClient: TwitterClient;
     const wrapTransport = (t: TwitterTransport): TwitterTransport =>
-      wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard);
+      wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard, slotLog.child({ module: "guard" }));
     if (acc.transport) {
       baseClient = new TwitterClient({
         transport: acc.transport,
         transportWrapper: wrapTransport,
+        logger: slotLog,
         ...(options.catalog ? { catalog: options.catalog } : {}),
       });
     } else {
@@ -245,6 +264,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
         cacheDir: ".cache",
         ...(sharedBridge ? { virtualTransport: sharedBridge } : {}),
         transportWrapper: wrapTransport,
+        logger: slotLog,
         ...(options.catalog ? { catalog: options.catalog } : {}),
       });
       const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
@@ -268,6 +288,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
             }
           }
         } catch (err) {
+          slotLog.error({ elapsedMs: bootElapsed(), error: serializeError(err) }, "slot login failed");
           loginErrors.push({
             slot: acc.slot,
             username: acc.username,

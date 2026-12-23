@@ -1,3 +1,4 @@
+import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
@@ -131,6 +132,7 @@ export interface VirtualRuntimeOptions {
   readonly timezone: string;
   readonly timeoutMs: number;
   readonly seed?: number;
+  readonly logger?: TwitterLogger;
 }
 
 /**
@@ -150,9 +152,11 @@ export class VirtualRuntime implements AsyncDisposable {
   private entryUrl: string | null = null;
   private cachedDiscovery: RuntimeDiscoveryCacheEntry | null = null;
   private readonly options: VirtualRuntimeOptions;
+  readonly logger: TwitterLogger;
 
   constructor(options: VirtualRuntimeOptions) {
     this.options = options;
+    this.logger = options.logger ?? noopLogger;
   }
 
   /** Build a {@link VirtualRuntime} pre-attached to a forked {@link VirtualSession}. */
@@ -323,7 +327,9 @@ export class VirtualRuntime implements AsyncDisposable {
 
     const tGoto = performance.now();
     const gotoRes = await session.goto(identity.origin);
+    const syncStarted = Date.now();
     await session.clock.sync?.();
+    this.logger.debug({ phase: "goto", hostNow: syncStarted }, "virtual clock synced");
     logTiming("boot.goto", tGoto, `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`);
     const tSnap = performance.now();
     const lightEntryUrl = this.options.cacheDir
@@ -432,6 +438,7 @@ export class VirtualRuntime implements AsyncDisposable {
       await this.settleHydration(this.session, 6, 350);
     }
     await this.session.clock.sync?.();
+    this.logger.debug({ phase: "hydrate", warmCache }, "virtual clock synced after hydration");
     logTiming("boot.settleHydration", tHydrate, `warm=${warmCache}`);
     this.hydrated = true;
   }
@@ -527,6 +534,7 @@ export class VirtualRuntime implements AsyncDisposable {
 
   /** Refresh cached auth/CSRF/guest state from the virtual cookie jar. */
   async syncCookies(): Promise<void> {
+    const t = startTimer();
     if (!this.session) return;
     const cookies = (await this.session.debug.cookies()) as readonly CookieRecord[];
     this.authenticated = cookies.some((c) => c.name === "auth_token" && Boolean(c.value));

@@ -110,6 +110,7 @@ import {
   type ResolvedClientIdentity,
   type TransportCapabilities,
 } from "./runtime/identities.ts";
+import { resolveLogger, serializeError, startTimer, type TwitterLogger } from "./logger.ts";
 import { VirtualRuntime } from "./runtime/session.ts";
 import {
   openSignedStream,
@@ -270,6 +271,7 @@ export class TwitterClient implements AsyncDisposable {
   private readonly runtime: VirtualRuntime | null;
   private readonly transport: TwitterTransport;
   private readonly identityProfile: ResolvedClientIdentity;
+  readonly logger: TwitterLogger;
   private catalogIndex: CatalogIndex | null = null;
   private flatFlags: Record<string, unknown> = {};
   private flagsSnapshot: FeatureFlagsSnapshot | null = null;
@@ -322,6 +324,26 @@ export class TwitterClient implements AsyncDisposable {
   constructor(options: TwitterClientOptions = {}, prebuiltRuntime?: VirtualRuntime) {
     this.options = options;
     this.identityProfile = resolveClientIdentity(options.identity);
+    this.logger = resolveLogger(options.logger, options.logLevel, {
+      module: "client",
+      identity: this.identityProfile.id,
+      browser: options.browser ?? this.identityProfile.defaultBrowser,
+    });
+    this.logger.debug(
+      {
+        cacheDir: options.cacheDir ?? DEFAULT_CACHE_DIR,
+        locale: options.locale,
+        timezone: options.timezone,
+        tlsProfile: options.tlsProfile ?? "auto",
+        hasProxy: Boolean(options.proxyUrl),
+        hasSharedTransport: Boolean(options.virtualTransport),
+        hasCustomTransport: Boolean(options.transport),
+        hasPrebuiltRuntime: Boolean(prebuiltRuntime),
+        blockHeavyAssets: options.blockHeavyAssets ?? true,
+        cacheResponses: options.cacheResponses ?? true,
+      },
+      "twitter client initialized",
+    );
     this.actAsUserId = options.actAsUserId ?? null;
     this.multiUserId = options.multiUserId ?? null;
     this.cacheDir = resolve(options.cacheDir ?? DEFAULT_CACHE_DIR);
@@ -362,6 +384,7 @@ export class TwitterClient implements AsyncDisposable {
         timezone,
         timeoutMs: options.timeoutMs ?? 30_000,
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
+        logger: this.logger.child({ module: "session" }),
       });
       baseTransport = new VirtualTwitterTransport(this.runtime);
     }
@@ -390,6 +413,7 @@ export class TwitterClient implements AsyncDisposable {
 
     const core: ClientCore = {
       isAuthenticated: false,
+      logger: this.logger,
       catalog: new CatalogIndex(
         this.catalogIndex?.raw ?? {
           generatedAt: new Date(0).toISOString(),
@@ -419,47 +443,66 @@ export class TwitterClient implements AsyncDisposable {
       get: () => this.flatFlags,
     });
 
-    this.tweets = createTweetsNamespace(core);
-    this.users = createUsersNamespace(core);
-    this.timelines = createTimelinesNamespace(core);
-    this.search = createSearchNamespace(core);
-    this.bookmarks = createBookmarksNamespace(core);
-    this.lists = createListsNamespace(core);
-    this.notifications = createNotificationsNamespace(core);
-    this.account = createAccountNamespace(core);
-    this.media = createMediaNamespace(core);
-    this.trends = createTrendsNamespace(core);
-    this.grok = createGrokNamespace(core);
-    this.dms = createDmsNamespace(core);
-    this.communities = createCommunitiesNamespace(core);
-    this.articles = createArticlesNamespace(core);
-    this.drafts = createDraftsNamespace(core);
-    this.notes = createNotesNamespace(core);
-    this.cashtags = createCashtagsNamespace(core);
-    this.spaces = createSpacesNamespace(core);
-    this.safety = createSafetyNamespace(core);
-    this.report = createReportNamespace(core);
-    this.translate = createTranslateNamespace(core);
-    this.topics = createTopicsNamespace(core);
-    this.syndication = createSyndicationNamespace(core);
-    this.news = createNewsNamespace(core);
-    this.sports = createSportsNamespace(core);
-    this.elections = createElectionsNamespace(core);
-    this.immersive = createImmersiveNamespace(core);
-    this.xchat = createXChatNamespace(core);
-    this.xcalls = createXCallsNamespace(core);
-    this.money = createMoneyNamespace(core);
-    this.handles = createHandlesNamespace(core);
-    this.studio = createStudioNamespace(core);
-    this.insights = createInsightsNamespace(core);
-    this.subscriptions = createSubscriptionsNamespace(core);
-    this.premium = createPremiumNamespace(core);
-    this.ads = createAdsNamespace(core);
-    this.devices = createDevicesNamespace(core);
-    this.webpush = createWebPushNamespace(core);
-    this.delegates = createDelegatesNamespace(core);
-    this.professional = createProfessionalNamespace(core);
-    this.authority = createAuthorityNamespace(core, {
+    const nsCore = (namespace: string): ClientCore => {
+      const childCore: ClientCore = {
+        isAuthenticated: false,
+        catalog: undefined as unknown as CatalogIndex,
+        featureFlags: this.flatFlags,
+        logger: this.logger.child({ namespace }),
+        graphql: (op, opts) => this.graphql(op, opts),
+        rest: (path, opts) => this.rest(path, opts),
+        grpcWeb: (opts) => this.grpcWeb(opts),
+        streamNdjson: (req) => this.streamNdjson(req),
+        streamSse: (req) => this.streamSse(req),
+        openWebSocket: (url, opts) => this.openWebSocket(url, opts),
+      };
+      Object.defineProperty(childCore, "isAuthenticated", { get: () => this.isAuthenticated });
+      Object.defineProperty(childCore, "catalog", { get: () => this.requireCatalog() });
+      Object.defineProperty(childCore, "featureFlags", { get: () => this.flatFlags });
+      return childCore;
+    };
+
+    this.tweets = createTweetsNamespace(nsCore("tweets"));
+    this.users = createUsersNamespace(nsCore("users"));
+    this.timelines = createTimelinesNamespace(nsCore("timelines"));
+    this.search = createSearchNamespace(nsCore("search"));
+    this.bookmarks = createBookmarksNamespace(nsCore("bookmarks"));
+    this.lists = createListsNamespace(nsCore("lists"));
+    this.notifications = createNotificationsNamespace(nsCore("notifications"));
+    this.account = createAccountNamespace(nsCore("account"));
+    this.media = createMediaNamespace(nsCore("media"));
+    this.trends = createTrendsNamespace(nsCore("trends"));
+    this.grok = createGrokNamespace(nsCore("grok"));
+    this.dms = createDmsNamespace(nsCore("dms"));
+    this.communities = createCommunitiesNamespace(nsCore("communities"));
+    this.articles = createArticlesNamespace(nsCore("articles"));
+    this.drafts = createDraftsNamespace(nsCore("drafts"));
+    this.notes = createNotesNamespace(nsCore("notes"));
+    this.cashtags = createCashtagsNamespace(nsCore("cashtags"));
+    this.spaces = createSpacesNamespace(nsCore("spaces"));
+    this.safety = createSafetyNamespace(nsCore("safety"));
+    this.report = createReportNamespace(nsCore("report"));
+    this.translate = createTranslateNamespace(nsCore("translate"));
+    this.topics = createTopicsNamespace(nsCore("topics"));
+    this.syndication = createSyndicationNamespace(nsCore("syndication"));
+    this.news = createNewsNamespace(nsCore("news"));
+    this.sports = createSportsNamespace(nsCore("sports"));
+    this.elections = createElectionsNamespace(nsCore("elections"));
+    this.immersive = createImmersiveNamespace(nsCore("immersive"));
+    this.xchat = createXChatNamespace(nsCore("xchat"));
+    this.xcalls = createXCallsNamespace(nsCore("xcalls"));
+    this.money = createMoneyNamespace(nsCore("money"));
+    this.handles = createHandlesNamespace(nsCore("handles"));
+    this.studio = createStudioNamespace(nsCore("studio"));
+    this.insights = createInsightsNamespace(nsCore("insights"));
+    this.subscriptions = createSubscriptionsNamespace(nsCore("subscriptions"));
+    this.premium = createPremiumNamespace(nsCore("premium"));
+    this.ads = createAdsNamespace(nsCore("ads"));
+    this.devices = createDevicesNamespace(nsCore("devices"));
+    this.webpush = createWebPushNamespace(nsCore("webpush"));
+    this.delegates = createDelegatesNamespace(nsCore("delegates"));
+    this.professional = createProfessionalNamespace(nsCore("professional"));
+    this.authority = createAuthorityNamespace(nsCore("authority"), {
       getActAsUserId: () => this.actAsUserId,
       hydrateClaimFeatures: (claimFeatures) => {
         const next: Record<string, unknown> = { ...this.flatFlags };
@@ -587,7 +630,20 @@ export class TwitterClient implements AsyncDisposable {
 
   /** Authenticate using cookie token, saved session file, storage state, Castle+Jetfuel login, or guest mode. */
   async login(creds: LoginCredentials): Promise<LoginResult> {
+    const mode =
+      "guest" in creds
+        ? "guest"
+        : "authToken" in creds
+          ? "cookie"
+          : "sessionPath" in creds
+            ? "session"
+            : "storageState" in creds
+              ? "storage"
+              : "credentials";
+    const elapsed = startTimer();
+    this.logger.info({ mode }, "login start");
     if (!this.runtime) {
+      this.logger.debug({ mode, elapsedMs: elapsed() }, "login complete (no runtime)");
       return {
         ok: true,
         mode: "guest" in creds ? "guest" : "cookie",
@@ -670,12 +726,27 @@ export class TwitterClient implements AsyncDisposable {
       cachedDiscovery: this.runtime.discoveryCache,
       cacheDir: this.runtime.cacheDirPath,
       entryUrl: this.runtime.discoveredEntryUrl,
+      logger: this.logger.child({ module: "castle" }),
     });
     await this.runtime.syncCookies();
     if (!result.ok) {
+      this.logger.warn(
+        { mode: "credentials", elapsedMs: elapsed(), error: result.error },
+        "login failed",
+      );
       throw new TwitterAuthError(result.error ?? "Castle + Jetfuel login failed");
     }
     await this.refreshFeatureFlags().catch(() => null);
+    this.logger.info(
+      {
+        mode: "credentials",
+        elapsedMs: elapsed(),
+        isAuthenticated: this.runtime.isAuthenticated,
+        hasCsrfToken: this.runtime.hasCsrfToken,
+        hasGuestToken: this.runtime.hasGuestToken,
+      },
+      "login complete",
+    );
     return {
       ok: true,
       mode: "credentials",
@@ -719,6 +790,7 @@ export class TwitterClient implements AsyncDisposable {
       const index = await this.ensureCatalog();
       const op = index.requireOperation(operationNameOrAliases);
       const isNonPersisted = !op.id && Boolean(op.text);
+      const gqlElapsed = startTimer();
       const method =
         options.method ??
         (op.request.method === "POST" ||
@@ -813,6 +885,17 @@ export class TwitterClient implements AsyncDisposable {
         );
       }
 
+      this.logger.debug(
+        {
+          op: op.name,
+          queryId: op.id ?? null,
+          kind: op.kind,
+          method,
+          rateAttempt,
+          allowStaleRetry,
+        },
+        "graphql request",
+      );
       const resp = await this.transport.request({
         method,
         url,
@@ -826,6 +909,19 @@ export class TwitterClient implements AsyncDisposable {
 
       const rateLimit = this.notifyResponse(method, resp);
       const gqlErrors = parseGraphQLErrors(resp.json);
+      this.logger.debug(
+        {
+          op: op.name,
+          method,
+          status: resp.status,
+          ok: resp.ok,
+          elapsedMs: gqlElapsed(),
+          errorCount: gqlErrors.length,
+          rateLimitRemaining: rateLimit.remaining,
+          rateLimitLimit: rateLimit.limit,
+        },
+        "graphql response",
+      );
       const hasData = Boolean(
         resp.json &&
           typeof resp.json === "object" &&
@@ -939,6 +1035,8 @@ export class TwitterClient implements AsyncDisposable {
     const maxWaitMs = this.options.maxRateLimitWaitMs ?? DEFAULT_MAX_RATE_LIMIT_WAIT_MS;
 
     const execute = async (rateAttempt: number, allowPasswordRetry: boolean): Promise<unknown> => {
+      const elapsed = startTimer();
+      this.logger.debug({ method, path, host, rateAttempt, hasBody: body !== null || Boolean(formFields) }, "rest request");
       const resp = await this.transport.request({
         method,
         url,
@@ -953,12 +1051,24 @@ export class TwitterClient implements AsyncDisposable {
       });
 
       const rateLimit = this.notifyResponse(method, resp);
+      this.logger.debug(
+        {
+          method,
+          path,
+          status: resp.status,
+          ok: resp.ok,
+          elapsedMs: elapsed(),
+          rateLimitRemaining: rateLimit.remaining,
+          rateLimitLimit: rateLimit.limit,
+        },
+        "rest response",
+      );
 
       if (resp.status === 429) {
         if (rateAttempt < maxRateRetries) {
-          await new Promise((res) =>
-            setTimeout(res, computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs)),
-          );
+          const waitMs = computeRateLimitWaitMs(rateLimit, rateAttempt, maxWaitMs);
+          this.logger.warn({ method, path, rateAttempt, waitMs }, "rest 429 retrying");
+          await new Promise((res) => setTimeout(res, waitMs));
           return execute(rateAttempt + 1, allowPasswordRetry);
         }
         throw new TwitterRateLimitError(`REST ${method} ${path} rate limited (HTTP 429)`, {
@@ -978,6 +1088,7 @@ export class TwitterClient implements AsyncDisposable {
           body: resp.json ?? resp.text,
           rateLimit,
         });
+        this.logger.warn({ method, path, status: resp.status, error: serializeError(err) }, "rest error");
         await this.maybeNotifyBounce(err, headers, options.deferBounceCheck);
         if (
           allowPasswordRetry &&
@@ -1002,7 +1113,7 @@ export class TwitterClient implements AsyncDisposable {
 
   /** Issue a unary gRPC-Web request (`application/grpc-web+proto` or `+json`). */
   grpcWeb(options: GrpcWebCallOptions): Promise<DecodedGrpcWebResponse> {
-    return callGrpcWeb(this, options);
+    return callGrpcWeb(this, { ...options, logger: options.logger ?? this.logger.child({ module: "grpc-web" }) });
   }
 
   /** Stream newline-delimited JSON using headers signed by `@drktgh/virtual`. */
@@ -1023,7 +1134,7 @@ export class TwitterClient implements AsyncDisposable {
       readonly protocols?: string | readonly string[];
     },
   ): Promise<WebSocket> {
-    return openSignedWebSocket(this.transport, url, options);
+    return openSignedWebSocket(this.transport, url, { ...options, logger: this.logger.child({ module: "streaming" }) });
   }
 
   /** Report active identity, TLS backend (`rustls` vs BoringSSL/JA4), and streaming capabilities. */
@@ -1090,6 +1201,7 @@ export class TwitterClient implements AsyncDisposable {
 
   /** Shut down the underlying `@drktgh/virtual` session cleanly. */
   async close(): Promise<void> {
+    this.logger.debug("client closing");
     if (this.transport.close) {
       await this.transport.close();
     }

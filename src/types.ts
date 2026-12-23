@@ -9,6 +9,7 @@ import type {
 } from "@drktgh/virtual";
 import type { ClientIdentityPreset, TlsTransportPreference } from "./runtime/identities.ts";
 import type { RateLimitInfo } from "./errors.ts";
+import type { LogLevel, TwitterLogger } from "./logger.ts";
 
 /** Outbound request executed by a {@link TwitterTransport}. */
 export interface TransportRequest {
@@ -281,6 +282,10 @@ export interface TwitterClientOptions {
   readonly transport?: TwitterTransport;
   /** Optional wrapper applied around the resolved transport (e.g. Arena guard/recorder). */
   readonly transportWrapper?: (transport: TwitterTransport) => TwitterTransport;
+  /** Optional pino-compatible structured logger for internal diagnostics. Defaults to a no-op logger. */
+  readonly logger?: TwitterLogger;
+  /** Minimum log level when creating a default logger without passing `logger`. */
+  readonly logLevel?: LogLevel;
 }
 
 /** Shared pagination options for timeline and list endpoints. */

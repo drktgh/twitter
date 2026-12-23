@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { EMAIL_RE, REDACTED, REDACTED_EMAIL, SENSITIVE_BODY_KEYS, SENSITIVE_HEADER_KEYS, redactHeaders, redactValue } from "../logger.ts";
 import type { TransportRequest, TransportResponse, TwitterTransport } from "../types.ts";
 
 export type ExchangeKind = "graphql" | "rest" | "grpc-web";
@@ -25,78 +26,7 @@ export interface RecordedExchange {
   readonly capturedAt: string;
 }
 
-const REDACTED = "[REDACTED]";
-const REDACTED_EMAIL = "[REDACTED_EMAIL]";
-
-const SENSITIVE_HEADER_KEYS = new Set<string>([
-  "authorization",
-  "cookie",
-  "set-cookie",
-  "x-csrf-token",
-  "x-guest-token",
-  "x-xp-auth-token",
-  "x-xp-forwarded-with",
-  "x-twitter-session-signature",
-  "x-client-transaction-id",
-]);
-
-const SENSITIVE_BODY_KEYS = new Set<string>([
-  "password",
-  "auth_token",
-  "ct0",
-  "token",
-  "secret",
-  "email",
-  "email_address",
-  "phone",
-  "phone_number",
-  "ip",
-  "ip_address",
-  "stream_jwt",
-  "ice_credential",
-  "cookie",
-  "oauth_token",
-  "jwt",
-  "session_token",
-  "access_token",
-  "refresh_token",
-  "janus_jwt",
-]);
-
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-
-/** Redact sensitive HTTP header values while preserving header names. */
-export function redactHeaders(
-  headers: Readonly<Record<string, string>> | undefined,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!headers) return out;
-  for (const [k, v] of Object.entries(headers)) {
-    const lower = k.toLowerCase();
-    out[lower] = SENSITIVE_HEADER_KEYS.has(lower) ? REDACTED : v.replace(EMAIL_RE, REDACTED_EMAIL);
-  }
-  return out;
-}
-
-/** Recursively redact sensitive keys, tokens, credentials, and email strings from any JSON value. */
-export function redactValue(value: unknown, depth = 0): unknown {
-  if (depth > 16 || value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    return value.replace(EMAIL_RE, REDACTED_EMAIL);
-  }
-  if (typeof value !== "object") return value;
-  if (value instanceof Uint8Array) {
-    return `[BINARY:${value.byteLength}B]`;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item, depth + 1));
-  }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = SENSITIVE_BODY_KEYS.has(k.toLowerCase()) ? REDACTED : redactValue(v, depth + 1);
-  }
-  return out;
-}
+export { redactHeaders, redactValue };
 
 function normalizeRestKey(urlObj: URL): string {
   const parts = urlObj.pathname

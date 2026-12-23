@@ -5,3 +5,4 @@ dist/
 session*.json
 .env*
 .arena/
+.logs/

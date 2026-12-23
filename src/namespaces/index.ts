@@ -1,4 +1,5 @@
 import type { CatalogIndex } from "../discovery/catalog/index.ts";
+import type { TwitterLogger } from "../logger.ts";
 import type { GraphQLCallOptions, RestCallOptions, SseEvent, StreamRequest } from "../types.ts";
 
 /** Internal narrow contract passed from {@link TwitterClient} into every namespace module. */
@@ -6,6 +7,7 @@ export interface ClientCore {
   readonly isAuthenticated: boolean;
   readonly catalog: CatalogIndex;
   readonly featureFlags: Readonly<Record<string, unknown>>;
+  readonly logger: TwitterLogger;
   graphql(
     operationNameOrAliases: string | readonly string[],
     options?: GraphQLCallOptions,

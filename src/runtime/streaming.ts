@@ -1,4 +1,5 @@
 import { TwitterApiError } from "../errors.ts";
+import { noopLogger, type TwitterLogger } from "../logger.ts";
 import type { SseEvent, StreamRequest, TwitterTransport } from "../types.ts";
 import { mergeHeaders } from "./transport.ts";
 
@@ -222,6 +223,7 @@ export async function openSignedWebSocket(
   options: {
     readonly headers?: Readonly<Record<string, string>>;
     readonly protocols?: string | readonly string[];
+    readonly logger?: TwitterLogger;
   } = {},
 ): Promise<WebSocket> {
   const httpUrl = url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
@@ -241,5 +243,11 @@ export async function openSignedWebSocket(
       ? { protocols: Array.isArray(options.protocols) ? [...options.protocols] : [options.protocols] }
       : {}),
   };
-  return new WebSocket(url, wsOptions as unknown as string[]);
+  const log = options.logger ?? noopLogger;
+  log.debug({ url, hasProtocols: Boolean(options.protocols) }, "websocket opening");
+  const ws = new WebSocket(url, wsOptions as unknown as string[]);
+  ws.addEventListener("open", () => log.debug({ url }, "websocket open"));
+  ws.addEventListener("close", (ev) => log.debug({ url, code: ev.code, reason: ev.reason }, "websocket closed"));
+  ws.addEventListener("error", () => log.warn({ url }, "websocket error"));
+  return ws;
 }

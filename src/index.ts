@@ -1,4 +1,20 @@
 export { TwitterClient, createTwitterClient } from "./client.ts";
+export {
+  LOG_LEVEL_WEIGHT,
+  SENSITIVE_BODY_KEYS,
+  SENSITIVE_HEADER_KEYS,
+  createLogger,
+  noopLogger,
+  parseLogLevel,
+  resolveLogger,
+  serializeError,
+  startTimer,
+  type CreateLoggerOptions,
+  type LogBindings,
+  type LogFormat,
+  type LogLevel,
+  type TwitterLogger,
+} from "./logger.ts";
 
 export {
   BOUNCER_ERROR_CODES,

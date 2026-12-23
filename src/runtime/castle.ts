@@ -15,6 +15,7 @@ import {
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
 import { normalizeClientLanguage } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";
+import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type { TxIdGenerator } from "./tx-id.ts";
 
 const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
@@ -531,7 +532,10 @@ export async function loginWithCastleJetfuel(input: {
   readonly cachedDiscovery?: RuntimeDiscoveryCacheEntry | null;
   readonly cacheDir?: string | null;
   readonly entryUrl?: string | null;
+  readonly logger?: TwitterLogger;
 }): Promise<CastleLoginResult> {
+  const log = input.logger ?? noopLogger;
+  const loginElapsed = startTimer();
   const { session, tx } = input;
   const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const clientLang = normalizeClientLanguage(input.locale);
@@ -652,6 +656,8 @@ export async function loginWithCastleJetfuel(input: {
 
   // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry.
   await session.clock.sync?.();
+  log.debug({ phase: "pre-begin", elapsedMs: loginElapsed() }, "castle clock synced");
+  log.debug({ phase: "pre-telemetry" }, "castle clock synced");
   await session.input.moveMouse({ to: [420, 310], organic: true });
   await session.clock.advance(200);
   await session.input.moveMouse({ to: [540, 410], organic: true });

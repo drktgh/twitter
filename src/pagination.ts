@@ -1,3 +1,4 @@
+import { noopLogger, type TwitterLogger } from "./logger.ts";
 import type { TimelinePage } from "./models/types.ts";
 
 /** Options controlling cursor-based pagination helpers. */
@@ -12,6 +13,7 @@ export interface PaginateOptions {
   readonly direction?: "bottom" | "top";
   /** Optional cancellation signal checked between pages. */
   readonly signal?: AbortSignal;
+  readonly logger?: TwitterLogger;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
