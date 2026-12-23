@@ -650,10 +650,11 @@ export async function loginWithCastleJetfuel(input: {
   );
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
-  // Emit organic pointer, focus, typing, and timing telemetry after Castle attaches listeners.
+  // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry.
+  await session.clock.sync?.();
   await session.input.moveMouse({ to: [420, 310], organic: true });
   await session.clock.advance(200);
-  await session.input.moveMouse({ to: [540, 410], organic: false });
+  await session.input.moveMouse({ to: [540, 410], organic: true });
   await session.clock.advance(150);
   await session.eval(
     `(() => {
@@ -669,7 +670,7 @@ export async function loginWithCastleJetfuel(input: {
     })()`,
   );
   await session.clock.advance(250);
-  await session.input.moveMouse({ to: [560, 470], organic: false });
+  await session.input.moveMouse({ to: [560, 470], organic: true });
   await session.clock.advance(100);
 
   logTiming("castle.import+configure+telemetry", tSdk);
@@ -760,8 +761,9 @@ export async function loginWithCastleJetfuel(input: {
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
-  // Real wall-clock pause before begin_login (no virtual clock skew).
+  // Real wall-clock pause before begin_login, then sync virtual clock to wall clock so drift stays ~0ms.
   await new Promise((r) => setTimeout(r, 450));
+  await session.clock.sync?.();
 
   const tBegin = performance.now();
   const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";

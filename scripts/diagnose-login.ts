@@ -370,10 +370,11 @@ async function runDiagnostic(
     }
     await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
-    // Exact same organic telemetry as loginWithCastleJetfuel
+    // Sync virtual clock after SDK import/configure, then emit organic telemetry matching loginWithCastleJetfuel
+    await session.clock.sync?.();
     await session.input.moveMouse({ to: [420, 310], organic: true });
     await session.clock.advance(200);
-    await session.input.moveMouse({ to: [540, 410], organic: false });
+    await session.input.moveMouse({ to: [540, 410], organic: true });
     await session.clock.advance(150);
     await session.eval(
       `(() => {
@@ -389,7 +390,7 @@ async function runDiagnostic(
       })()`,
     );
     await session.clock.advance(250);
-    await session.input.moveMouse({ to: [560, 470], organic: false });
+    await session.input.moveMouse({ to: [560, 470], organic: true });
     await session.clock.advance(100);
     clocks.postTelemetry = await probeClock(session);
 
@@ -470,6 +471,7 @@ async function runDiagnostic(
       await session.clock.advance(450);
     } else {
       await sleep(450);
+      await session.clock.sync?.();
     }
     clocks.preBegin = await probeClock(session);
 

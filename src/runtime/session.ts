@@ -323,6 +323,7 @@ export class VirtualRuntime implements AsyncDisposable {
 
     const tGoto = performance.now();
     const gotoRes = await session.goto(identity.origin);
+    await session.clock.sync?.();
     logTiming("boot.goto", tGoto, `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`);
     const tSnap = performance.now();
     const lightEntryUrl = this.options.cacheDir
@@ -426,11 +427,11 @@ export class VirtualRuntime implements AsyncDisposable {
         this.cachedDiscovery?.bearerToken,
     );
     if (warmCache && !force) {
-      logTiming("boot.settleHydration", tHydrate, "skipped (warm cache)");
-      this.hydrated = true;
-      return;
+      await this.settleHydration(this.session, 2, 250);
+    } else {
+      await this.settleHydration(this.session, 6, 350);
     }
-    await this.settleHydration(this.session, 6, 350);
+    await this.session.clock.sync?.();
     logTiming("boot.settleHydration", tHydrate, `warm=${warmCache}`);
     this.hydrated = true;
   }
