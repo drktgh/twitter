@@ -11,6 +11,7 @@ import {
 import { resolveClientIdentity } from "../src/runtime/identities.ts";
 import {
   createSharedVirtualTransport,
+  formatAcceptLanguage,
   normalizeClientLanguage,
   VirtualRuntime,
   type VirtualRuntimeOptions,
@@ -391,30 +392,42 @@ async function runDiagnostic(
     await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
     // Sync virtual clock after SDK import/configure, then emit organic telemetry matching loginWithCastleJetfuel
+    const jitter = (base: number, spread: number): number =>
+      Math.max(20, Math.round(base + (Math.random() * 2 - 1) * spread));
     await session.clock.sync?.();
-    await session.input.moveMouse({ to: [420, 310], organic: true });
-    await sleep(200);
-    await session.clock.sync?.();
-    await session.input.moveMouse({ to: [540, 410], organic: true });
-    await sleep(150);
-    await session.clock.sync?.();
+    await session.input.moveMouse({ to: [jitter(420, 24), jitter(310, 18)], organic: true });
+    await session.clock.advance(jitter(200, 35));
+    await session.input.moveMouse({ to: [jitter(540, 24), jitter(410, 18)], organic: true });
+    await session.clock.advance(jitter(150, 30));
     await session.eval(
       `(() => {
-        const inp = document.createElement("input");
-        inp.type = "text";
-        inp.name = "username_or_email";
-        document.body?.appendChild(inp);
+        let inp = document.querySelector('input[name="username_or_email"]');
+        if (!inp) {
+          inp = document.createElement("input");
+          inp.type = "text";
+          inp.name = "username_or_email";
+          document.body?.appendChild(inp);
+        }
         inp.focus?.();
-        inp.dispatchEvent(new Event("focus", { bubbles: false }));
-        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-        inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
-        inp.dispatchEvent(new Event("input", { bubbles: true }));
       })()`,
     );
-    await sleep(250);
-    await session.clock.sync?.();
-    await session.input.moveMouse({ to: [560, 470], organic: true });
-    await sleep(100);
+    if (typeof session.input.type === "function") {
+      await session.input.type('input[name="username_or_email"]', acc.username, { organic: true });
+    } else {
+      await session.eval(
+        `(() => {
+          const inp = document.querySelector('input[name="username_or_email"]');
+          if (!inp) return;
+          inp.dispatchEvent(new Event("focus", { bubbles: false }));
+          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+          inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`,
+      );
+    }
+    await session.clock.advance(jitter(250, 40));
+    await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
+    await session.clock.advance(jitter(100, 25));
     await session.clock.sync?.();
     clocks.postTelemetry = await probeClock(session);
     log.debug(
@@ -474,7 +487,7 @@ async function runDiagnostic(
       const ct0Now = cookiesNow.find((c) => c.name === "ct0")?.value;
       return {
         accept: "*/*",
-        "accept-language": fullLocaleHeader,
+        "accept-language": formatAcceptLanguage(locale),
         authorization: discovery.bearerToken,
         ...(method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
         origin: "https://x.com",
@@ -486,7 +499,7 @@ async function runDiagnostic(
         "x-jf-client-theme": "light",
         "x-jf-v": discovery.jfVersion,
         "x-twitter-active-user": "yes",
-        "x-twitter-client-language": fullLocaleHeader,
+        "x-twitter-client-language": clientLang,
       };
     };
 

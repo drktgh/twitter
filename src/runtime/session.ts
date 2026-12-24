@@ -57,7 +57,11 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://abs.twimg.com/hashflags/*",
 ] as const;
 
-const DEFAULT_VIRTUAL_SEED = 42;
+function generateSessionSeed(): number {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return ((buf[0] ?? 1) & 0x7fff_ffff) || 1;
+}
 
 const DEBUG_TIMING = () => process.env.DEBUG_TIMING === "1";
 function logTiming(label: string, startedMs: number, extra?: string): void {
@@ -122,6 +126,16 @@ export function extractLightweightBootHtml(html: string, origin: string): Lightw
 export function normalizeClientLanguage(locale: string): string {
   const primary = locale.split("-")[0]?.trim().toLowerCase();
   return primary && primary.length > 0 ? primary : "en";
+}
+
+export function formatAcceptLanguage(locale: string): string {
+  const cleaned = locale.trim();
+  if (!cleaned) return "en-US,en;q=0.9";
+  const parts = cleaned.split(/[-_]/).filter(Boolean);
+  const lang = (parts[0] ?? "en").toLowerCase();
+  const region = parts[1]?.toUpperCase();
+  if (region) return `${lang}-${region},${lang};q=0.9`;
+  return lang === "en" ? "en-US,en;q=0.9" : `${lang};q=0.9,en;q=0.8`;
 }
 
 function computeTimezoneOffsetMinutes(timeZone: string): number {
@@ -362,7 +376,7 @@ export class VirtualRuntime implements AsyncDisposable {
         ...(bridgeBinaryPath ? { bridgeBinaryPath } : {}),
         ...(this.options.replayHar ? { replayHar: this.options.replayHar } : {}),
         network,
-        seed: this.options.seed ?? DEFAULT_VIRTUAL_SEED,
+        seed: this.options.seed ?? generateSessionSeed(),
         clockStartMs: Date.now(),
         limits,
         profileOverrides,
@@ -586,7 +600,7 @@ export class VirtualRuntime implements AsyncDisposable {
       this.cachedDiscovery?.bearerToken,
     );
     if (warmCache && !force) {
-      await this.settleHydration(this.session, 1, 100);
+      await this.settleHydration(this.session, 2, 250);
     } else {
       await this.settleHydration(this.session, 6, 350);
     }

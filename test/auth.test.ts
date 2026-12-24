@@ -474,8 +474,8 @@ describe("login hygiene & step-level errors", () => {
 
     expect(events.indexOf("warmGuest")).toBeGreaterThanOrEqual(0);
     expect(events.indexOf("warmGuest")).toBeLessThan(events.indexOf("importModule"));
-    expect(seenHeaders[0]?.["accept-language"]).toBe("en-us");
-    expect(seenHeaders[0]?.["x-twitter-client-language"]).toBe("en-us");
+    expect(seenHeaders[0]?.["accept-language"]).toBe("en-US,en;q=0.9");
+    expect(seenHeaders[0]?.["x-twitter-client-language"]).toBe("en");
     expect(result.ok).toBe(false);
     expect(result.failedStep).toBe("begin_login");
     expect(result.failedStatus).toBe(400);

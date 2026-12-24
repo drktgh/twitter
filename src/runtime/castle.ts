@@ -13,7 +13,7 @@ import {
   type RuntimeDiscoveryCacheEntry,
 } from "./adaptive/index.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
-import { normalizeClientLanguage } from "./session.ts";
+import { formatAcceptLanguage, normalizeClientLanguage } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";
 import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type { TxIdGenerator } from "./tx-id.ts";
@@ -687,7 +687,7 @@ export async function loginWithCastleJetfuel(input: {
   const { session, tx } = input;
   const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const clientLang = normalizeClientLanguage(input.locale);
-  const fullLocaleHeader = input.locale.toLowerCase();
+  const acceptLanguageHeader = formatAcceptLanguage(input.locale);
   const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
   let guestToken = initialCookies.find((c) => c.name === "gt")?.value ?? "";
 
@@ -809,33 +809,46 @@ export async function loginWithCastleJetfuel(input: {
   );
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
-  // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry.
+  // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry
+  // while advancing virtual timers so Castle/React telemetry samplers run before minting.
+  const jitter = (base: number, spread: number): number =>
+    Math.max(20, Math.round(base + (Math.random() * 2 - 1) * spread));
   await session.clock.sync?.();
   log.debug({ phase: "pre-begin", elapsedMs: loginElapsed() }, "castle clock synced");
   log.debug({ phase: "pre-telemetry" }, "castle clock synced");
-  await session.input.moveMouse({ to: [420, 310], organic: true });
-  await new Promise((r) => setTimeout(r, 200));
-  await session.clock.sync?.();
-  await session.input.moveMouse({ to: [540, 410], organic: true });
-  await new Promise((r) => setTimeout(r, 150));
-  await session.clock.sync?.();
+  await session.input.moveMouse({ to: [jitter(420, 24), jitter(310, 18)], organic: true });
+  await session.clock.advance(jitter(200, 35));
+  await session.input.moveMouse({ to: [jitter(540, 24), jitter(410, 18)], organic: true });
+  await session.clock.advance(jitter(150, 30));
   await session.eval(
     `(() => {
-      const inp = document.createElement("input");
-      inp.type = "text";
-      inp.name = "username_or_email";
-      document.body?.appendChild(inp);
+      let inp = document.querySelector('input[name="username_or_email"]');
+      if (!inp) {
+        inp = document.createElement("input");
+        inp.type = "text";
+        inp.name = "username_or_email";
+        document.body?.appendChild(inp);
+      }
       inp.focus?.();
-      inp.dispatchEvent(new Event("focus", { bubbles: false }));
-      inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-      inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
-      inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
-  await new Promise((r) => setTimeout(r, 250));
-  await session.clock.sync?.();
-  await session.input.moveMouse({ to: [560, 470], organic: true });
-  await new Promise((r) => setTimeout(r, 100));
+  if (typeof session.input.type === "function") {
+    await session.input.type('input[name="username_or_email"]', input.username, { organic: true });
+  } else {
+    await session.eval(
+      `(() => {
+        const inp = document.querySelector('input[name="username_or_email"]');
+        if (!inp) return;
+        inp.dispatchEvent(new Event("focus", { bubbles: false }));
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`,
+    );
+  }
+  await session.clock.advance(jitter(250, 40));
+  await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
+  await session.clock.advance(jitter(100, 25));
   await session.clock.sync?.();
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
@@ -885,7 +898,7 @@ export async function loginWithCastleJetfuel(input: {
     const txId = await tx.generateForUrl(url, method);
     return {
       accept: "*/*",
-      "accept-language": input.locale.toLowerCase(),
+      "accept-language": acceptLanguageHeader,
       authorization: discovery.bearerToken,
       ...(method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
       origin: "https://x.com",
@@ -896,7 +909,7 @@ export async function loginWithCastleJetfuel(input: {
       "x-jf-client-theme": "light",
       "x-jf-v": discovery.jfVersion,
       "x-twitter-active-user": "yes",
-      "x-twitter-client-language": fullLocaleHeader,
+      "x-twitter-client-language": clientLang,
     };
   };
 
