@@ -60,6 +60,81 @@ describe("Jetfuel binary decoder", () => {
     expect(err.challengeKind).toBe("error");
     expect(err.error).toBe("Wrong password");
   });
+
+  test("decodes length-prefixed Jetfuel SDUI errors and login_success packets without false positives", () => {
+    const lp = (s: string): Uint8Array => {
+      const encoded = new TextEncoder().encode(s);
+      const out = new Uint8Array(1 + encoded.length);
+      out[0] = encoded.length;
+      out.set(encoded, 1);
+      return out;
+    };
+    const concat = (...chunks: Uint8Array[]): Uint8Array => {
+      const total = chunks.reduce((sum, c) => sum + c.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+      return out;
+    };
+
+    const fakeAccount = decodeJetfuelResponse(
+      concat(
+        lp("page"), lp("onboarding"),
+        lp("component"), lp("begin_login"),
+        lp("errors"), lp("We couldn't find an active X account with that username."),
+        new Uint8Array([0x13, 0x02, 0x01, 0x0a]),
+        lp("error"),
+        lp("username_or_email"), lp("We couldn't find an active X account with that username."),
+      ),
+    );
+    expect(fakeAccount.challengeKind).toBe("error");
+    expect(fakeAccount.error).toBe("We couldn't find an active X account with that username.");
+
+    const wrongPw = decodeJetfuelResponse(
+      concat(
+        lp("page"), lp("onboarding"),
+        lp("component"), lp("login_enter_password"),
+        lp("errors"), lp("The password you entered is incorrect."),
+        new Uint8Array([0x13, 0x02, 0x01, 0x0a]),
+        lp("error"),
+        lp("password"), lp("The password you entered is incorrect."),
+      ),
+    );
+    expect(wrongPw.challengeKind).toBe("error");
+    expect(wrongPw.error).toBe("The password you entered is incorrect.");
+
+    const shortErr = decodeJetfuelResponse(
+      concat(lp("errors"), lp("Invalid credentials")),
+    );
+    expect(shortErr.challengeKind).toBe("error");
+    expect(shortErr.error).toBe("Invalid credentials");
+
+    const success = decodeJetfuelResponse(
+      concat(
+        lp("user_id"), lp("1000000000000000001"),
+        lp("username"), lp("example_user"),
+        lp("component"), lp("login_success"),
+        lp("complete"),
+      ),
+    );
+    expect(success.challengeKind).toBe("done");
+    expect(success.error).toBeNull();
+
+    const pwPromptWithFieldErrors = decodeJetfuelResponse(
+      encodeBinary([
+        "/onboarding/web/actions/login_enter_password",
+        "12345678-1234-1234-1234-123456789abc",
+        "password",
+        "__$anyFieldErrors",
+        "__$anyFieldErrorsFS",
+      ]),
+    );
+    expect(pwPromptWithFieldErrors.challengeKind).toBe("password");
+    expect(pwPromptWithFieldErrors.error).toBeNull();
+  });
 });
 
 describe("HAR-style offline contract test", () => {
@@ -511,5 +586,161 @@ describe("login hygiene & step-level errors", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("loginWithCastleJetfuel runs landing -> passkey_one_fa -> begin_login with passkey_session_token and skips /home on wrong password", async () => {
+    const requests: { url: string; method: string; body: string | null }[] = [];
+    let homeFetched = false;
+    let replaceStateCalled = false;
+
+    const passkeyUuid = "11111111-2222-3333-4444-555555555555";
+    const sessionUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    const lp = (s: string): Uint8Array => {
+      const encoded = new TextEncoder().encode(s);
+      const out = new Uint8Array(1 + encoded.length);
+      out[0] = encoded.length;
+      out.set(encoded, 1);
+      return out;
+    };
+    const toB64 = (...chunks: Uint8Array[]): string => {
+      const total = chunks.reduce((sum, c) => sum + c.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+      return Buffer.from(out).toString("base64");
+    };
+
+    const session = {
+      debug: {
+        async cookies() {
+          return [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-1" }];
+        },
+      },
+      network: {
+        async log() {
+          return [
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/castle-1.js",
+              responseBody:
+                'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
+            },
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
+              responseBody: `responsive_web_castle_public_key: "pk_test123", Authorization: "Bearer ${"A".repeat(48)}"`,
+            },
+          ];
+        },
+      },
+      async importModule() {
+        return {
+          async call() {
+            return null;
+          },
+          async callAsync() {
+            return "ctok";
+          },
+          async dispose() {},
+          async [Symbol.asyncDispose]() {},
+        };
+      },
+      input: { async moveMouse() {} },
+      clock: { async advance() {}, async sync() {} },
+      async eval(fn: string, args: unknown[] = []) {
+        if (fn.includes("history.replaceState")) {
+          replaceStateCalled = true;
+          return null;
+        }
+        if (fn.includes("https://x.com/home")) {
+          homeFetched = true;
+          return null;
+        }
+        if (!args || args.length === 0) return null;
+        const url = String(args[0] ?? "");
+        const method = String(args[1] ?? "GET");
+        const body = typeof args[3] === "string" ? args[3] : null;
+        requests.push({ url, method, body });
+
+        if (url === "https://jf.x.com/onboarding/web/landing") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("/onboarding/web/actions/begin_login"),
+              lp("/onboarding/web/actions/passkey_one_fa"),
+            ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/passkey_one_fa") {
+          return {
+            status: 200,
+            bodyBase64: toB64(lp(passkeyUuid), lp("passkey_session_token")),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/begin_login") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("/onboarding/web/actions/login_enter_password"),
+              lp("session_token"),
+              lp(sessionUuid),
+              lp("password"),
+            ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/login_enter_password") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("component"), lp("login_enter_password"),
+              lp("errors"), lp("The password you entered is incorrect."),
+              lp("error"),
+              lp("password"), lp("The password you entered is incorrect."),
+            ),
+          };
+        }
+        return { status: 200, bodyBase64: "" };
+      },
+      async exportState() {
+        return { cookies: { entries: [] }, storage: {} };
+      },
+    } as unknown as VirtualSession;
+
+    const tx = {
+      moduleUrl: "https://abs.twimg.com/x-web/x-web/assets/tx.js",
+      async generate() {
+        return "tx-1";
+      },
+      async generateForUrl() {
+        return "tx-1";
+      },
+      async [Symbol.asyncDispose]() {},
+    } as TxIdGenerator;
+
+    const res = await loginWithCastleJetfuel({
+      session,
+      tx,
+      username: "example_user",
+      password: "wrong_password",
+      timezone: "UTC",
+      locale: "en-US",
+    });
+
+    expect(replaceStateCalled).toBe(false);
+    expect(homeFetched).toBe(false);
+    expect(requests.map((r) => r.url)).toEqual([
+      "https://jf.x.com/onboarding/web/landing",
+      "https://jf.x.com/onboarding/web/actions/passkey_one_fa",
+      "https://jf.x.com/onboarding/web/actions/begin_login",
+      "https://jf.x.com/onboarding/web/actions/login_enter_password",
+    ]);
+    expect(requests[1]?.body).toContain("form_id=landing");
+    expect(requests[2]?.body).toContain(`passkey_session_token=${passkeyUuid}`);
+    expect(requests[3]?.body).toContain(`session_token=${sessionUuid}`);
+    expect(res.ok).toBe(false);
+    expect(res.failedStep).toBe("login_enter_password");
+    expect(res.error).toContain("The password you entered is incorrect.");
   });
 });

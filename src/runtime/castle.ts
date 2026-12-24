@@ -121,18 +121,64 @@ function extractReadableStrings(bytes: Uint8Array): string[] {
   return strings;
 }
 
-function extractJetfuelError(tokens: readonly string[]): string | null {
-  const hit = tokens.find(
-    (t) =>
-      t.includes("temporarily limited") ||
-      t.includes("Incorrect") ||
-      t.includes("Wrong password") ||
-      t.includes("error?") ||
-      t.includes("errors?"),
-  );
-  if (!hit) return null;
-  const qIdx = hit.indexOf("?");
-  return qIdx >= 0 ? hit.slice(qIdx + 1) : hit;
+function extractBinaryLengthPrefixedError(bytes: Uint8Array): string | null {
+  // Jetfuel SDUI binary wire format encodes field errors as:
+  //   0x06 "errors" <1-byte length> <utf8 message>
+  const marker = [0x06, 0x65, 0x72, 0x72, 0x6f, 0x72, 0x73]; // \x06errors
+  outer: for (let i = 0; i <= bytes.length - marker.length - 2; i += 1) {
+    for (let j = 0; j < marker.length; j += 1) {
+      if (bytes[i + j] !== marker[j]) continue outer;
+    }
+    const lenIdx = i + marker.length;
+    const msgLen = bytes[lenIdx];
+    if (msgLen === undefined || msgLen < 4 || msgLen >= 0x80) continue;
+    const start = lenIdx + 1;
+    const end = start + msgLen;
+    if (end > bytes.length) continue;
+    const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(start, end)).trim();
+    if (decoded.length >= 4 && /[A-Za-z]/.test(decoded)) {
+      return decoded;
+    }
+  }
+  return null;
+}
+
+function extractJetfuelError(tokens: readonly string[], bytes?: Uint8Array): string | null {
+  if (bytes && bytes.length > 0) {
+    const binErr = extractBinaryLengthPrefixedError(bytes);
+    if (binErr) return binErr;
+  }
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (!t) continue;
+    if (t.includes("error?") || t.includes("errors?")) {
+      const qIdx = t.indexOf("?");
+      const msg = qIdx >= 0 ? t.slice(qIdx + 1).trim() : t;
+      if (msg) return msg;
+    }
+    const prefixed = /^errors[\x20-\x7e]([A-Za-z].{3,})$/.exec(t);
+    if (prefixed?.[1]) {
+      return prefixed[1].trim();
+    }
+    if (t === "errors") {
+      const next = tokens[i + 1];
+      if (next && next.length >= 4 && /[A-Za-z]/.test(next) && next !== "error") {
+        return next.trim();
+      }
+    }
+    const lower = t.toLowerCase();
+    if (
+      lower.includes("temporarily limited") ||
+      lower.includes("wrong password") ||
+      lower.includes("password you entered is incorrect") ||
+      lower.includes("couldn't find an active") ||
+      (lower.includes("incorrect") && t.includes(" ") && !t.startsWith("/"))
+    ) {
+      return t;
+    }
+  }
+  return null;
 }
 
 /**
@@ -168,12 +214,17 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
     }
   }
 
-  const error = extractJetfuelError(tokens);
+  const error = extractJetfuelError(tokens, bytes);
   const joinedLower = `${actions.join(" ")} ${tokens.join(" ")}`.toLowerCase();
+  const hasExplicitSuccess =
+    tokens.includes("login_success") ||
+    (tokens.includes("complete") && actions.length === 0 && !tokens.includes("error"));
 
   let challengeKind: JetfuelDecodedStep["challengeKind"] = "unknown";
-  if (error) {
+  if (error || (tokens.includes("error") && actions.length === 0 && uuids.length === 0)) {
     challengeKind = "error";
+  } else if (hasExplicitSuccess) {
+    challengeKind = "done";
   } else if (
     joinedLower.includes("login_enter_password") ||
     (formFields.includes("password") && !joinedLower.includes("totp"))
@@ -642,16 +693,7 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   await using _sdkGuard: JsHandle = sdk;
-  // Align document location with X's real /i/flow/login route before Castle initializes.
-  await session.eval(
-    `(() => {
-      try {
-        if (location.pathname === "/" || location.pathname === "") {
-          history.replaceState(null, "", "/i/flow/login");
-        }
-      } catch {}
-    })()`,
-  );
+  // Keep document location on https://x.com/ to match Chrome's Jetfuel landing flow.
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
   // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry.
@@ -768,9 +810,31 @@ export async function loginWithCastleJetfuel(input: {
   };
 
   const tLanding = performance.now();
-  const landingUrl = "https://jf.x.com/onboarding/web?mode=login";
+  const landingUrl = "https://jf.x.com/onboarding/web/landing";
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
+
+  let passkeySessionToken: string | null = null;
+  if (landing.actions.some((a) => a.includes("passkey_one_fa"))) {
+    const tPasskey = performance.now();
+    const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
+    const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+    const passkeyStep = await fetchJetfuel(
+      session,
+      passkeyUrl,
+      "POST",
+      {
+        ...passkeyHeaders,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      {
+        form_id: "landing",
+        $castle_token: await mintCastleToken(),
+      },
+    );
+    passkeySessionToken = passkeyStep.uuids[0] ?? null;
+    logTiming("castle.passkey_one_fa", tPasskey, `status=${passkeyStep.status} uuid=${Boolean(passkeySessionToken)}`);
+  }
 
   // Real wall-clock pause before begin_login, then sync virtual clock to wall clock so drift stays ~0ms.
   await new Promise((r) => setTimeout(r, 450));
@@ -790,6 +854,7 @@ export async function loginWithCastleJetfuel(input: {
     },
     {
       username_or_email: input.username,
+      ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
       $castle_token: beginCastleToken,
     },
   );
@@ -908,19 +973,24 @@ export async function loginWithCastleJetfuel(input: {
     activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
   }
 
-  // Warm `/home` so `ct0` / `twid` CSRF cookies are issued if needed.
-  const homeTx = await tx.generateForUrl("https://x.com/home", "GET");
-  await session.eval(
-    `async (txId) => {
-      await fetch("https://x.com/home", {
-        method: "GET",
-        credentials: "include",
-        headers: { "x-client-transaction-id": txId },
-      }).catch(() => null);
-    }`,
-    [homeTx],
-    { maxWaitMs: 15_000, advanceClock: false },
-  );
+  // Warm `/home` only after authentication succeeded so `ct0` / `twid` CSRF cookies are issued
+  // without masking failed password/challenge responses.
+  const postLoginCookies = (await session.debug.cookies()) as readonly CookieRecord[];
+  const hasAuthCookie = postLoginCookies.some((c) => c.name === "auth_token" && Boolean(c.value));
+  if (!pendingChallenge && !lastStep.error && (hasAuthCookie || lastStep.challengeKind === "done")) {
+    const homeTx = await tx.generateForUrl("https://x.com/home", "GET");
+    await session.eval(
+      `async (txId) => {
+        await fetch("https://x.com/home", {
+          method: "GET",
+          credentials: "include",
+          headers: { "x-client-transaction-id": txId },
+        }).catch(() => null);
+      }`,
+      [homeTx],
+      { maxWaitMs: 15_000, advanceClock: false },
+    );
+  }
 
   const cookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const authToken = cookies.find((c) => c.name === "auth_token")?.value ?? null;
