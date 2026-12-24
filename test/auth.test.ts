@@ -215,7 +215,7 @@ describe("HAR-style offline contract test", () => {
       },
     };
 
-    const client = createTwitterClient({ catalog, transport });
+    const client = createTwitterClient({ catalog, transport, featureFlags: {} });
     const page = await client.timelines.home({ count: 1 });
     expect(page.items.length).toBe(1);
     expect(page.items[0]?.author?.username).toBe("tigerman");
@@ -588,12 +588,11 @@ describe("login hygiene & step-level errors", () => {
     }
   });
 
-  test("loginWithCastleJetfuel runs landing -> passkey_one_fa -> begin_login with passkey_session_token and skips /home on wrong password", async () => {
+  test("loginWithCastleJetfuel matches diagnose-login baseline flow and skips /home on wrong password", async () => {
     const requests: { url: string; method: string; body: string | null }[] = [];
     let homeFetched = false;
     let replaceStateCalled = false;
 
-    const passkeyUuid = "11111111-2222-3333-4444-555555555555";
     const sessionUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
     const lp = (s: string): Uint8Array => {
@@ -664,19 +663,13 @@ describe("login hygiene & step-level errors", () => {
         const body = typeof args[3] === "string" ? args[3] : null;
         requests.push({ url, method, body });
 
-        if (url === "https://jf.x.com/onboarding/web/landing") {
+        if (url === "https://jf.x.com/onboarding/web?mode=login") {
           return {
             status: 200,
             bodyBase64: toB64(
               lp("/onboarding/web/actions/begin_login"),
               lp("/onboarding/web/actions/passkey_one_fa"),
             ),
-          };
-        }
-        if (url === "https://jf.x.com/onboarding/web/actions/passkey_one_fa") {
-          return {
-            status: 200,
-            bodyBase64: toB64(lp(passkeyUuid), lp("passkey_session_token")),
           };
         }
         if (url === "https://jf.x.com/onboarding/web/actions/begin_login") {
@@ -728,17 +721,15 @@ describe("login hygiene & step-level errors", () => {
       locale: "en-US",
     });
 
-    expect(replaceStateCalled).toBe(false);
+    expect(replaceStateCalled).toBe(true);
     expect(homeFetched).toBe(false);
     expect(requests.map((r) => r.url)).toEqual([
-      "https://jf.x.com/onboarding/web/landing",
-      "https://jf.x.com/onboarding/web/actions/passkey_one_fa",
+      "https://jf.x.com/onboarding/web?mode=login",
       "https://jf.x.com/onboarding/web/actions/begin_login",
       "https://jf.x.com/onboarding/web/actions/login_enter_password",
     ]);
-    expect(requests[1]?.body).toContain("form_id=landing");
-    expect(requests[2]?.body).toContain(`passkey_session_token=${passkeyUuid}`);
-    expect(requests[3]?.body).toContain(`session_token=${sessionUuid}`);
+    expect(requests[1]?.body).not.toContain("passkey_session_token");
+    expect(requests[2]?.body).toContain(`session_token=${sessionUuid}`);
     expect(res.ok).toBe(false);
     expect(res.failedStep).toBe("login_enter_password");
     expect(res.error).toContain("The password you entered is incorrect.");

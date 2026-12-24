@@ -693,7 +693,16 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   await using _sdkGuard: JsHandle = sdk;
-  // Keep document location on https://x.com/ to match Chrome's Jetfuel landing flow.
+  // Align document location with X's /i/flow/login route before Castle initializes (matches diagnose-login baseline).
+  await session.eval(
+    `(() => {
+      try {
+        if (location.pathname === "/" || location.pathname === "") {
+          history.replaceState(null, "", "/i/flow/login");
+        }
+      } catch {}
+    })()`,
+  );
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
   // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry.
@@ -727,33 +736,8 @@ export async function loginWithCastleJetfuel(input: {
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
   logTiming("castle.import+configure+telemetry", tSdk);
-  const mintCastleToken = async (): Promise<string> => {
-    // Mirror X's startup-dynamic wrapper (B3e): yield one animation frame + macrotask
-    // (capped at 100ms) without advancing the virtual clock before minting the token.
-    await session.eval(
-      `async () => {
-        if (document.hidden || typeof requestAnimationFrame !== "function") return;
-        await new Promise((resolve) => {
-          let rafId = null;
-          let timerId = null;
-          const done = () => {
-            if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
-            if (timerId !== null) { clearTimeout(timerId); timerId = null; }
-            clearTimeout(fallback);
-            resolve(undefined);
-          };
-          const fallback = setTimeout(done, 100);
-          rafId = requestAnimationFrame(() => {
-            rafId = null;
-            timerId = setTimeout(done, 0);
-          });
-        });
-      }`,
-      [],
-      { stepMs: 50, maxWaitMs: 5_000 },
-    ).catch(() => undefined);
-    return sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
-  };
+  const mintCastleToken = async (): Promise<string> =>
+    sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
 
   if (!guestToken) {
     const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
@@ -810,31 +794,9 @@ export async function loginWithCastleJetfuel(input: {
   };
 
   const tLanding = performance.now();
-  const landingUrl = "https://jf.x.com/onboarding/web/landing";
+  const landingUrl = "https://jf.x.com/onboarding/web?mode=login";
   const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
-
-  let passkeySessionToken: string | null = null;
-  if (landing.actions.some((a) => a.includes("passkey_one_fa"))) {
-    const tPasskey = performance.now();
-    const passkeyUrl = "https://jf.x.com/onboarding/web/actions/passkey_one_fa";
-    const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
-    const passkeyStep = await fetchJetfuel(
-      session,
-      passkeyUrl,
-      "POST",
-      {
-        ...passkeyHeaders,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      {
-        form_id: "landing",
-        $castle_token: await mintCastleToken(),
-      },
-    );
-    passkeySessionToken = passkeyStep.uuids[0] ?? null;
-    logTiming("castle.passkey_one_fa", tPasskey, `status=${passkeyStep.status} uuid=${Boolean(passkeySessionToken)}`);
-  }
 
   // Real wall-clock pause before begin_login, then sync virtual clock to wall clock so drift stays ~0ms.
   await new Promise((r) => setTimeout(r, 450));
@@ -854,7 +816,6 @@ export async function loginWithCastleJetfuel(input: {
     },
     {
       username_or_email: input.username,
-      ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
       $castle_token: beginCastleToken,
     },
   );
