@@ -11,7 +11,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --deny-warnings src test scripts examples",
+    "lint": "oxlint --type-aware --deny-warnings src test scripts examples",
     "format": "oxfmt --write src test scripts examples",
     "format:check": "oxfmt --check src test scripts examples",
     "test": "bun test test/",

@@ -1026,7 +1026,11 @@ export class TwitterClient implements AsyncDisposable {
     if (options.contentType === "form" && options.body && typeof options.body === "object") {
       formFields = {};
       for (const [k, v] of Object.entries(options.body as Record<string, unknown>)) {
-        if (v !== undefined && v !== null) formFields[k] = String(v);
+        if (v !== undefined && v !== null)
+          formFields[k] =
+            typeof v === "object"
+              ? JSON.stringify(v)
+              : String(v as string | number | boolean | bigint | symbol);
       }
     } else if (options.body instanceof Uint8Array) {
       body = options.body;

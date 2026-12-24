@@ -436,7 +436,7 @@ describe("login hygiene & step-level errors", () => {
           events.push("warmGuest");
           return null;
         }
-        const url = String(args[0] ?? "");
+        const url = typeof args[0] === "string" ? args[0] : "";
         const hdrs = args[2] as Record<string, string> | undefined;
         if (hdrs) seenHeaders.push(hdrs);
         if (url.includes("/onboarding/web/actions/begin_login")) {
@@ -554,7 +554,7 @@ describe("login hygiene & step-level errors", () => {
             combinedWarmAndActivate = true;
             return { status: 200, guest_token: "gt-warm-99" };
           }
-          const url = String(args[0] ?? "");
+          const url = typeof args[0] === "string" ? args[0] : "";
           if (url.includes("begin_login")) {
             return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };
           }
@@ -645,7 +645,7 @@ describe("login hygiene & step-level errors", () => {
         clock: { async advance() {} },
         async eval(_fn: string, args: unknown[] = []) {
           if (!args || args.length === 0) return null;
-          const url = String(args[0] ?? "");
+          const url = typeof args[0] === "string" ? args[0] : "";
           if (url.includes("begin_login")) {
             return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };
           }
@@ -751,8 +751,8 @@ describe("login hygiene & step-level errors", () => {
           return null;
         }
         if (!args || args.length === 0) return null;
-        const url = String(args[0] ?? "");
-        const method = String(args[1] ?? "GET");
+        const url = typeof args[0] === "string" ? args[0] : "";
+        const method = typeof args[1] === "string" ? args[1] : "GET";
         const body = typeof args[3] === "string" ? args[3] : null;
         requests.push({ url, method, body });
 
@@ -912,7 +912,7 @@ describe("login hygiene & step-level errors", () => {
       async eval(fn: string, args: unknown[] = []) {
         if (fn.includes("https://x.com/home")) return null;
         if (!args || args.length === 0) return null;
-        const url = String(args[0] ?? "");
+        const url = typeof args[0] === "string" ? args[0] : "";
         const body = typeof args[3] === "string" ? args[3] : null;
         requests.push({ url, body });
 

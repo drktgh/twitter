@@ -557,10 +557,10 @@ async function runDiagnostic(
       (await session.debug.cookies()) as readonly CookieRecord[],
     );
 
-    const logFn = session.network.log as (filter?: {
-      includeBodies?: boolean;
-    }) => Promise<NetworkLogEntry[]>;
-    const netLog = await logFn({ includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
+    const network = session.network as {
+      log(filter?: { includeBodies?: boolean }): Promise<NetworkLogEntry[]>;
+    };
+    const netLog = await network.log({ includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
     const isBlocked = (e: NetworkLogEntry): boolean => e.decision.toLowerCase().includes("block");
     const blocked = netLog.filter(isBlocked);
     const non2xx = netLog.filter(

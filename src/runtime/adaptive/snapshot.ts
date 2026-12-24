@@ -115,13 +115,15 @@ export async function refreshNetworkSnapshot(
     return captureNetworkSnapshot(session);
   }
   const filter = previous.maxSeq > 0 ? { sinceSeq: previous.maxSeq } : undefined;
-  const logFn = session.network.log as (filter?: {
-    readonly sinceSeq?: number;
-    readonly urlPattern?: string;
-    readonly includeBodies?: boolean;
-    readonly limit?: number;
-  }) => Promise<NetworkLogEntry[]>;
-  const delta = await logFn.call(session.network, filter).catch(() => [] as NetworkLogEntry[]);
+  const network = session.network as {
+    log(filter?: {
+      readonly sinceSeq?: number;
+      readonly urlPattern?: string;
+      readonly includeBodies?: boolean;
+      readonly limit?: number;
+    }): Promise<NetworkLogEntry[]>;
+  };
+  const delta = await network.log(filter).catch(() => [] as NetworkLogEntry[]);
   if (delta.length === 0) {
     return previous;
   }
@@ -148,12 +150,10 @@ export function detectEntryUrlFromSnapshot(snapshot: NetworkLogSnapshot): string
 
 /** Detect the live `entry-client*.js` URL via metadata-only `network.log({ includeBodies: false })`. */
 export async function detectEntryUrlLightweight(session: VirtualSession): Promise<string | null> {
-  const logFn = session.network.log as (filter?: {
-    readonly includeBodies?: boolean;
-  }) => Promise<NetworkLogEntry[]>;
-  const entries = await logFn
-    .call(session.network, { includeBodies: false })
-    .catch(() => [] as NetworkLogEntry[]);
+  const network = session.network as {
+    log(filter?: { readonly includeBodies?: boolean }): Promise<NetworkLogEntry[]>;
+  };
+  const entries = await network.log({ includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
   for (const entry of entries) {
     if (/entry-client[^\s]*\.js(?:[?#]|$)/i.test(entry.url)) {
       return entry.url;

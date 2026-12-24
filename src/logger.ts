@@ -196,12 +196,11 @@ function formatPrettyLine(record: Record<string, unknown>): string {
   if (typeof ns === "string") scopeParts.push(`ns:${ns}`);
   const scope = scopeParts.length > 0 ? ` [${scopeParts.join(" ")}]` : "";
   const time = typeof ts === "string" ? ts.slice(11, 23) : "";
-  const lvl = String(level ?? "info")
-    .toUpperCase()
-    .padEnd(5);
+  const lvl = (typeof level === "string" ? level : "info").toUpperCase().padEnd(5);
   const restKeys = Object.keys(rest);
   const tail = restKeys.length > 0 ? ` ${JSON.stringify(rest)}` : "";
-  return `${time} ${lvl}${scope} ${String(msg ?? "")}${tail}`;
+  const msgText = typeof msg === "string" ? msg : msg == null ? "" : JSON.stringify(msg);
+  return `${time} ${lvl}${scope} ${msgText}${tail}`;
 }
 
 function safeStringify(obj: Record<string, unknown>): string {
@@ -260,7 +259,12 @@ export function createLogger(options: CreateLoggerOptions = {}): TwitterLogger {
         }
         msg = second ?? "";
       } else if (first !== undefined) {
-        msg = String(first);
+        msg =
+          first === null
+            ? "null"
+            : typeof first === "function"
+              ? first.name || "[Function]"
+              : String(first as number | boolean | bigint | symbol);
         if (second) msg = `${msg} ${second}`;
       }
 
