@@ -247,7 +247,7 @@ async function fetchCastleChunk(session: VirtualSession, sdkUrl: string): Promis
         return { status: resp.status, body: await resp.text() };
       }`,
       [sdkUrl],
-      { maxWaitMs: 30_000 },
+      { maxWaitMs: 30_000, advanceClock: false },
     );
     if (fetched.status >= 200 && fetched.status < 300 && fetched.body) {
       return fetched.body;
@@ -493,7 +493,7 @@ async function fetchJetfuel(
       return { status: resp.status, bodyBase64: btoa(binary) };
     }`,
     [url, method, headers, encodedBody],
-    { maxWaitMs: 30_000 },
+    { maxWaitMs: 30_000, advanceClock: false },
   );
   const decoded = decodeJetfuelResponse(base64ToBytes(raw.bodyBase64));
   return { status: raw.status, ...decoded };
@@ -579,7 +579,7 @@ export async function loginWithCastleJetfuel(input: {
           return { status: resp.status, guest_token: json.guest_token };
         }`,
         [guestUrl, discovery.bearerToken, guestTx, clientLang],
-        { maxWaitMs: 30_000 },
+        { maxWaitMs: 30_000, advanceClock: false },
       );
       if (!guestRes.guest_token) {
         throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
@@ -595,7 +595,7 @@ export async function loginWithCastleJetfuel(input: {
           await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
         }`,
         [],
-        { maxWaitMs: 15_000 },
+        { maxWaitMs: 15_000, advanceClock: false },
       );
     }
   } else {
@@ -607,7 +607,7 @@ export async function loginWithCastleJetfuel(input: {
             await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
           }`,
           [],
-          { maxWaitMs: 15_000 },
+          { maxWaitMs: 15_000, advanceClock: false },
         )
       : Promise.resolve(null);
 
@@ -736,7 +736,7 @@ export async function loginWithCastleJetfuel(input: {
         return { status: resp.status, guest_token: json.guest_token };
       }`,
       [guestUrl, discovery.bearerToken, guestTx, clientLang],
-      { maxWaitMs: 30_000 },
+      { maxWaitMs: 30_000, advanceClock: false },
     );
     if (!guestRes.guest_token) {
       throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
@@ -919,7 +919,7 @@ export async function loginWithCastleJetfuel(input: {
       }).catch(() => null);
     }`,
     [homeTx],
-    { maxWaitMs: 15_000 },
+    { maxWaitMs: 15_000, advanceClock: false },
   );
 
   const cookies = (await session.debug.cookies()) as readonly CookieRecord[];

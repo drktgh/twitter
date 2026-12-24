@@ -254,7 +254,7 @@ async function fetchJetfuelWithTrace(
       return { status: resp.status, bodyBase64: btoa(bin), respHeaders };
     }`,
     [url, method, headers, body],
-    { maxWaitMs: 30_000 },
+    { maxWaitMs: 30_000, advanceClock: false },
   );
 
   const bytes = base64ToBytes(raw.bodyBase64);
@@ -357,7 +357,7 @@ async function runDiagnostic(
           await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
         }`,
         [],
-        { maxWaitMs: 15_000 },
+        { maxWaitMs: 15_000, advanceClock: false },
       );
     }
 
@@ -428,7 +428,7 @@ async function runDiagnostic(
           return { status: resp.status, guest_token: json.guest_token };
         }`,
         [guestUrl, discovery.bearerToken, guestTx, clientLang],
-        { maxWaitMs: 30_000 },
+        { maxWaitMs: 30_000, advanceClock: false },
       );
       guestToken = guestRes.guest_token ?? "";
       if (guestToken) {

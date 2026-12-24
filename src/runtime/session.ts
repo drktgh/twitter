@@ -558,7 +558,7 @@ export class VirtualRuntime implements AsyncDisposable {
         }).catch(() => null);
       }`,
       [txId],
-      { maxWaitMs: 15_000 },
+      { maxWaitMs: 15_000, advanceClock: false },
     );
     await this.syncCookies();
     if (!this.csrfToken) {
