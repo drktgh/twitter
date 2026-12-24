@@ -217,7 +217,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
     const timeoutMs = req.timeoutMs ?? this.runtime.timeoutMs;
     const keepalive = Boolean(req.keepalive);
 
-    const result = await session.evalAsync<{
+    const result = await session.eval<{
       readonly ok: boolean;
       readonly status: number;
       readonly url: string;

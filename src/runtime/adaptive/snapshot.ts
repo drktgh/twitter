@@ -33,8 +33,8 @@ function buildNetworkSnapshot(
     if (typeof e.seq === "number" && e.seq > maxSeq) {
       maxSeq = e.seq;
     }
-    if (e.url && typeof e.response_body === "string") {
-      byUrl.set(e.url, e.response_body);
+    if (e.url && typeof e.responseBody === "string") {
+      byUrl.set(e.url, e.responseBody);
     }
   }
 
@@ -49,7 +49,7 @@ function buildNetworkSnapshot(
       const re = toRegExp(pattern);
       const hits: SnapshotGrepHit[] = [];
       for (const entry of entries) {
-        const body = entry.response_body;
+        const body = entry.responseBody;
         if (!body) continue;
         if (re.global) {
           re.lastIndex = 0;
@@ -83,7 +83,7 @@ function buildNetworkSnapshot(
       }
       const re = toRegExp(pattern);
       for (const entry of entries) {
-        const body = entry.response_body;
+        const body = entry.responseBody;
         if (!body) continue;
         if (re.global) re.lastIndex = 0;
         if (re.test(body)) return entry;

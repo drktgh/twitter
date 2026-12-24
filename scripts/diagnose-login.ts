@@ -225,7 +225,7 @@ async function fetchJetfuelWithTrace(
 ): Promise<JetfuelProbeStep> {
   const started = performance.now();
   const body = formBody ? new URLSearchParams(formBody).toString() : undefined;
-  const raw = await session.evalAsync<{
+  const raw = await session.eval<{
     readonly status: number;
     readonly bodyBase64: string;
     readonly respHeaders: Record<string, string>;
@@ -352,7 +352,7 @@ async function runDiagnostic(
     );
 
     if (needsGuestIdWarmup) {
-      await session.evalAsync(
+      await session.eval(
         `async () => {
           await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
         }`,
@@ -412,7 +412,7 @@ async function runDiagnostic(
     if (!guestToken) {
       const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
       const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+      const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
         `async (url, auth, txId, lang) => {
           const resp = await fetch(url, {
             method: "POST",

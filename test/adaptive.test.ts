@@ -109,8 +109,8 @@ describe("adaptable runtime & AST-first discovery", () => {
       network: {
         async log() {
           return [
-            { url: "https://x.com/", response_body: "<html/>" },
-            { url: "https://abs.twimg.com/x-web/x-web/entry-client-live99.js", response_body: "" },
+            { url: "https://x.com/", responseBody: "<html/>" },
+            { url: "https://abs.twimg.com/x-web/x-web/entry-client-live99.js", responseBody: "" },
           ];
         },
       },
@@ -138,7 +138,7 @@ describe("adaptable runtime & AST-first discovery", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/v2/ondemand-tx-99.js",
-              response_body: 'document.querySelector("meta[name=twitter-site-verification]")',
+              responseBody: 'document.querySelector("meta[name=twitter-site-verification]")',
             },
           ];
         },
@@ -165,7 +165,7 @@ describe("adaptable runtime & AST-first discovery", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/x-web/startup-Z9a.js",
-              response_body: `
+              responseBody: `
                 async function getTxHeader() {
                   const mod = await __vitePreload(() => import("./tx-gen-v3.js"), []);
                   return { "x-client-transaction-id": await mod.default()() };
@@ -204,7 +204,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       async eval() {
         return null;
       },
-      async evalAsync(_fn: string, args: unknown[]) {
+      async eval(_fn: string, args: unknown[]) {
         if (args[0] === "https://abs.twimg.com/x-web/x-web/castle-v3.js") {
           return { status: 200, body: castleBody };
         }
@@ -227,7 +227,7 @@ describe("adaptable runtime & AST-first discovery", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/x-web/startup-dynamic-B9.js",
-              response_body: `
+              responseBody: `
                 async function initCastle(flags) {
                   const pk = flags.responsive_web_castle_public_key;
                   const sdk = await __vitePreload(() => import("./castle-v3.js"), []);
@@ -271,7 +271,7 @@ describe("adaptable runtime & AST-first discovery", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/x-web/startup-1.js",
-              response_body: 'const x=()=>import("./tx-9.js").then(e=>e.default()); const h={"Authorization":"Bearer ' + "A".repeat(48) + '"};',
+              responseBody: 'const x=()=>import("./tx-9.js").then(e=>e.default()); const h={"Authorization":"Bearer ' + "A".repeat(48) + '"};',
             },
           ];
         },
@@ -363,7 +363,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       },
       network: {
         async log() {
-          return [{ url: "https://abs.twimg.com/x-web/x-web/entry-client-v1.js", response_body: "" }];
+          return [{ url: "https://abs.twimg.com/x-web/x-web/entry-client-v1.js", responseBody: "" }];
         },
         async grep() {
           throw new Error("should not grep when cachedModuleUrl succeeds");
@@ -394,12 +394,12 @@ describe("adaptable runtime & AST-first discovery", () => {
           seenFilters.push(filter);
           if (!filter?.sinceSeq) {
             return [
-              { seq: 1, url: "https://x.com/", response_body: "<html>boot</html>" },
-              { seq: 5, url: "https://abs.twimg.com/entry-client-1.js", response_body: "entry" },
+              { seq: 1, url: "https://x.com/", responseBody: "<html>boot</html>" },
+              { seq: 5, url: "https://abs.twimg.com/entry-client-1.js", responseBody: "entry" },
             ];
           }
           return [
-            { seq: 8, url: "https://abs.twimg.com/castle-1.js", response_body: "castle" },
+            { seq: 8, url: "https://abs.twimg.com/castle-1.js", responseBody: "castle" },
           ];
         },
       },

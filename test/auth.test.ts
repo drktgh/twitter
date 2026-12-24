@@ -157,12 +157,12 @@ describe("resolveCastleSdk lazy chunk discovery", () => {
         log: async () => [
           {
             url: "https://abs.twimg.com/x-web/x-web/assets/startup-dynamic-123.js",
-            response_body:
+            responseBody:
               'const k = responsive_web_castle_public_key; const load = () => import("./castle-99a.js");',
           },
         ],
       },
-      evalAsync: async (_expr: string, args: unknown[]) => ({
+      eval: async (_expr: string, args: unknown[]) => ({
         status: 200,
         body: `const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "${String(args[0])}" };`,
       }),
@@ -179,8 +179,8 @@ describe("tx-id module discovery", () => {
     const html = '<!doctype html><meta name="twitter-site-verification" content="tok">';
     const loader = 'const x=()=>import("./c3f960068bd89.js").then(e=>e.default());';
     const entries = [
-      { url: "https://x.com/", response_body: html },
-      { url: "https://abs.twimg.com/x-web/x-web/assets/startup-dynamic.js", response_body: loader },
+      { url: "https://x.com/", responseBody: html },
+      { url: "https://abs.twimg.com/x-web/x-web/assets/startup-dynamic.js", responseBody: loader },
     ];
     const fakeSession = {
       network: {
@@ -190,7 +190,7 @@ describe("tx-id module discovery", () => {
           const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
           const hits: { url: string; captures: string[]; entry: (typeof entries)[number]; match: string }[] = [];
           for (const entry of entries) {
-            const m = re.exec(entry.response_body);
+            const m = re.exec(entry.responseBody);
             if (m) hits.push({ url: entry.url, captures: m.slice(1), entry, match: m[0] });
           }
           return hits;
@@ -238,12 +238,12 @@ describe("login hygiene & step-level errors", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/x-web/assets/castle-1.js",
-              response_body:
+              responseBody:
                 'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
             },
             {
               url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
-              response_body: `responsive_web_castle_public_key: "pk_test123", Authorization: "Bearer ${"A".repeat(48)}"`,
+              responseBody: `responsive_web_castle_public_key: "pk_test123", Authorization: "Bearer ${"A".repeat(48)}"`,
             },
           ];
         },
@@ -271,7 +271,7 @@ describe("login hygiene & step-level errors", () => {
       async eval() {
         return null;
       },
-      async evalAsync(fn: string, args: unknown[]) {
+      async eval(fn: string, args: unknown[] = []) {
         if (fn.includes("https://x.com/?mx=2")) {
           events.push("warmGuest");
           return null;
@@ -389,7 +389,7 @@ describe("login hygiene & step-level errors", () => {
         async eval() {
           return null;
         },
-        async evalAsync(fn: string, args: unknown[]) {
+        async eval(fn: string, args: unknown[] = []) {
           if (fn.includes("https://x.com/?mx=2") && fn.includes("Promise.all")) {
             combinedWarmAndActivate = true;
             return { status: 200, guest_token: "gt-warm-99" };
@@ -455,13 +455,13 @@ describe("login hygiene & step-level errors", () => {
               {
                 seq: 1,
                 url: "https://abs.twimg.com/x-web/x-web/assets/castle-cold.js",
-                response_body:
+                responseBody:
                   'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
               },
               {
                 seq: 2,
                 url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
-                response_body: `responsive_web_castle_public_key: "pk_cold999", Authorization: "${bearer}", "x-jf-v": "JP-7"`,
+                responseBody: `responsive_web_castle_public_key: "pk_cold999", Authorization: "${bearer}", "x-jf-v": "JP-7"`,
               },
             ];
           },
@@ -480,10 +480,8 @@ describe("login hygiene & step-level errors", () => {
         },
         input: { async moveMouse() {} },
         clock: { async advance() {} },
-        async eval() {
-          return null;
-        },
-        async evalAsync(_fn: string, args: unknown[]) {
+        async eval(_fn: string, args: unknown[] = []) {
+          if (!args || args.length === 0) return null;
           const url = String(args[0] ?? "");
           if (url.includes("begin_login")) {
             return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };

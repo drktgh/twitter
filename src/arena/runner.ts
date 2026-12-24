@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { VirtualRpcTransport } from "@drktgh/virtual";
+import type { VirtualRpcTransport } from "@drktgh/virtual/transport";
 import { TwitterClient } from "../client.ts";
 import { createSharedVirtualTransport } from "../runtime/session.ts";
 import type { XApiCatalog } from "../discovery/catalog/index.ts";

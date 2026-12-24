@@ -2,7 +2,6 @@ import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createRustBridgeTransport,
   createVirtual,
   type BrowserPreset,
   type CookieRecord,
@@ -11,11 +10,14 @@ import {
   type NetworkRule,
   type ProfileOverrides,
   type ResourceLimits,
-  type RustBridgeTransport,
   type StorageState,
-  type VirtualRpcTransport,
   type VirtualSession,
 } from "@drktgh/virtual";
+import {
+  createRustBridgeTransport,
+  type RustBridgeTransport,
+  type VirtualRpcTransport,
+} from "@drktgh/virtual/transport";
 import { TwitterAuthError } from "../errors.ts";
 import {
   resolveClientIdentity,
@@ -267,14 +269,20 @@ export class VirtualRuntime implements AsyncDisposable {
       new Set([this.options.locale, "en-US", primaryLang, "en"].filter((v) => v.length > 0)),
     );
     const profileOverrides: ProfileOverrides = {
-      timezone: this.options.timezone,
-      timezoneOffsetMinutes: computeTimezoneOffsetMinutes(this.options.timezone),
-      language: this.options.locale,
-      languages,
-      webglVendor: "Google Inc. (Intel)",
-      webglRenderer:
-        "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
       ...this.options.profileOverrides,
+      locale: {
+        timezone: this.options.timezone,
+        timezoneOffsetMinutes: computeTimezoneOffsetMinutes(this.options.timezone),
+        language: this.options.locale,
+        languages,
+        ...this.options.profileOverrides?.locale,
+      },
+      webgl: {
+        vendor: "Google Inc. (Intel)",
+        renderer:
+          "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        ...this.options.profileOverrides?.webgl,
+      },
     };
 
     const identity = this.identity;
@@ -303,7 +311,7 @@ export class VirtualRuntime implements AsyncDisposable {
     if (this.options.blockHeavyAssets !== false) {
       for (const pattern of DEFAULT_BLOCKED_BOOT_PATTERNS) {
         rulesToAdd.push({
-          url_pattern: pattern,
+          urlPattern: pattern,
           action: { kind: "block", reason: "boot-heavy-asset" },
         });
       }
@@ -488,11 +496,11 @@ export class VirtualRuntime implements AsyncDisposable {
         value: authToken,
         domain: "x.com",
         path: "/",
-        host_only: false,
-        http_only: true,
+        hostOnly: false,
+        httpOnly: true,
         secure: true,
-        same_site: "none",
-        expires_ms: expiresMs,
+        sameSite: "none",
+        expiresMs: expiresMs,
       },
     ];
     if (ct0) {
@@ -501,11 +509,11 @@ export class VirtualRuntime implements AsyncDisposable {
         value: ct0,
         domain: "x.com",
         path: "/",
-        host_only: false,
-        http_only: false,
+        hostOnly: false,
+        httpOnly: false,
         secure: true,
-        same_site: "lax",
-        expires_ms: expiresMs,
+        sameSite: "lax",
+        expiresMs: expiresMs,
       });
     }
     return { cookies: { entries: cookies }, storage: {} };
@@ -549,7 +557,7 @@ export class VirtualRuntime implements AsyncDisposable {
     if (this.csrfToken) return this.csrfToken;
     const { session, tx } = await this.ensureBooted();
     const txId = await tx.generateForUrl("https://x.com/home", "GET");
-    await session.evalAsync(
+    await session.eval(
       `async (signedTxId) => {
         await fetch("https://x.com/home", {
           method: "GET",
@@ -577,7 +585,7 @@ export class VirtualRuntime implements AsyncDisposable {
     const guestUrl = `https://api.x.com${this.guestActivatePath}`;
     const txId = await tx.generateForUrl(guestUrl, "POST");
     const lang = normalizeClientLanguage(this.options.locale);
-    const res = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+    const res = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
       `async (url, auth, signedTx, clientLang) => {
         const resp = await fetch(url, {
           method: "POST",
@@ -610,7 +618,7 @@ export class VirtualRuntime implements AsyncDisposable {
   async fetchText(url: string, timeoutMs?: number): Promise<string> {
     const { session } = await this.ensureBooted();
     const limitMs = timeoutMs ?? this.options.timeoutMs;
-    return session.evalAsync<string>(
+    return session.eval<string>(
       `async (u, t) => {
         const init = { credentials: "include" };
         if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
@@ -687,9 +695,9 @@ export class VirtualRuntime implements AsyncDisposable {
     for (const c of cookies) {
       if (!c.name) continue;
       if (c.secure && !isSecure) continue;
-      if (c.expires_ms !== null && c.expires_ms !== undefined && c.expires_ms < nowMs) continue;
+      if (c.expiresMs !== null && c.expiresMs !== undefined && c.expiresMs < nowMs) continue;
       const domain = (c.domain || "").replace(/^\./, "").toLowerCase();
-      const domainMatches = c.host_only
+      const domainMatches = c.hostOnly
         ? host === domain
         : host === domain || host.endsWith(`.${domain}`);
       if (!domainMatches) continue;

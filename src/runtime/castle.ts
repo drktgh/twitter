@@ -241,7 +241,7 @@ const CASTLE_LAZY_IMPORT_PATTERN =
 
 async function fetchCastleChunk(session: VirtualSession, sdkUrl: string): Promise<string | null> {
   try {
-    const fetched = await session.evalAsync<{ readonly status: number; readonly body: string }>(
+    const fetched = await session.eval<{ readonly status: number; readonly body: string }>(
       `async (url) => {
         const resp = await fetch(url, { credentials: "omit" });
         return { status: resp.status, body: await resp.text() };
@@ -305,7 +305,7 @@ export async function resolveCastleSdk(
           name: "direct-script",
           async tryResolve() {
             const direct = await snapshot.findScript(CASTLE_SDK_DISCOVERY_PATTERN);
-            const directBody = direct?.response_body;
+            const directBody = direct?.responseBody;
             if (direct && isVerifiedCastleBody(directBody)) {
               return { url: direct.url, body: directBody };
             }
@@ -317,7 +317,7 @@ export async function resolveCastleSdk(
           async tryResolve() {
             const candidateUrls = new Set<string>();
             for (const entry of snapshot.entries) {
-              const entryBody = entry.response_body;
+              const entryBody = entry.responseBody;
               if (!entryBody || !entryBody.includes("responsive_web_castle_public_key")) continue;
               const { dynamicImports } = extractModuleSpecifiersFromAst(entryBody);
               for (const spec of dynamicImports) {
@@ -345,7 +345,7 @@ export async function resolveCastleSdk(
           name: "regex-lazy-import",
           async tryResolve() {
             for (const entry of snapshot.entries) {
-              const entryBody = entry.response_body;
+              const entryBody = entry.responseBody;
               if (!entryBody) continue;
               const match = CASTLE_LAZY_IMPORT_PATTERN.exec(entryBody);
               if (match?.[1]) {
@@ -476,7 +476,7 @@ async function fetchJetfuel(
   formBody?: Readonly<Record<string, string>>,
 ): Promise<JetfuelDecodedStep & { readonly status: number }> {
   const encodedBody = formBody ? new URLSearchParams(formBody).toString() : null;
-  const raw = await session.evalAsync<RawJetfuelFetchResult>(
+  const raw = await session.eval<RawJetfuelFetchResult>(
     `async (targetUrl, reqMethod, reqHeaders, reqBody) => {
       const resp = await fetch(targetUrl, {
         method: reqMethod,
@@ -560,7 +560,7 @@ export async function loginWithCastleJetfuel(input: {
     if (needsGuestIdWarmup && !guestToken) {
       const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
       const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+      const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
         `async (url, auth, txId, lang) => {
           const [, resp] = await Promise.all([
             fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null),
@@ -590,7 +590,7 @@ export async function loginWithCastleJetfuel(input: {
         [guestToken],
       );
     } else if (needsGuestIdWarmup) {
-      await session.evalAsync(
+      await session.eval(
         `async () => {
           await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
         }`,
@@ -602,7 +602,7 @@ export async function loginWithCastleJetfuel(input: {
     // Run `guest_id` cookie warm-up concurrently with in-memory bundle discovery,
     // awaiting both before importing/configuring Castle SDK.
     const warmupPromise = needsGuestIdWarmup
-      ? session.evalAsync(
+      ? session.eval(
           `async () => {
             await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
           }`,
@@ -688,7 +688,7 @@ export async function loginWithCastleJetfuel(input: {
   const mintCastleToken = async (): Promise<string> => {
     // Mirror X's startup-dynamic wrapper (B3e): yield one animation frame + macrotask
     // (capped at 100ms) without advancing the virtual clock before minting the token.
-    await session.evalAsync(
+    await session.eval(
       `async () => {
         if (document.hidden || typeof requestAnimationFrame !== "function") return;
         await new Promise((resolve) => {
@@ -720,7 +720,7 @@ export async function loginWithCastleJetfuel(input: {
   if (!guestToken) {
     const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
     const guestTx = await tx.generateForUrl(guestUrl, "POST");
-    const guestRes = await session.evalAsync<{ readonly status: number; readonly guest_token?: string }>(
+    const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
       `async (url, auth, txId, lang) => {
         const resp = await fetch(url, {
           method: "POST",
@@ -910,7 +910,7 @@ export async function loginWithCastleJetfuel(input: {
 
   // Warm `/home` so `ct0` / `twid` CSRF cookies are issued if needed.
   const homeTx = await tx.generateForUrl("https://x.com/home", "GET");
-  await session.evalAsync(
+  await session.eval(
     `async (txId) => {
       await fetch("https://x.com/home", {
         method: "GET",

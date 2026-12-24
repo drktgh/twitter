@@ -5,8 +5,8 @@ import type {
   ProfileOverrides,
   ResourceLimits,
   StorageState,
-  VirtualRpcTransport,
 } from "@drktgh/virtual";
+import type { VirtualRpcTransport } from "@drktgh/virtual/transport";
 import type { ClientIdentityPreset, TlsTransportPreference } from "./runtime/identities.ts";
 import type { RateLimitInfo } from "./errors.ts";
 import type { LogLevel, TwitterLogger } from "./logger.ts";

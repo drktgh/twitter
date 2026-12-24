@@ -67,7 +67,7 @@ export async function discoverTxIdModuleUrl(
         name: "ast-dynamic-import",
         async tryResolve() {
           for (const entry of snapshot.entries) {
-            const body = entry.response_body;
+            const body = entry.responseBody;
             if (!body || !isJsUrl(entry.url) || /^\s*</.test(body)) continue;
             if (!TX_LOADER_HINT.test(body) && !TX_IMPORT_PATTERN.test(body)) continue;
             const { dynamicImports } = extractModuleSpecifiersFromAst(body);
@@ -103,7 +103,7 @@ export async function discoverTxIdModuleUrl(
         async tryResolve() {
           const hits = await snapshot.grep(TX_DIRECT_EVIDENCE);
           for (const hit of hits) {
-            const body = hit.entry.response_body ?? "";
+            const body = hit.entry.responseBody ?? "";
             if (!isJsUrl(hit.url) || /^\s*</.test(body)) continue;
             const { dynamicImports } = extractModuleSpecifiersFromAst(body);
             for (const spec of dynamicImports) {
