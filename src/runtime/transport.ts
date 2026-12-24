@@ -56,7 +56,9 @@ function hasGuestExpiredErrorCode(body: unknown): boolean {
   });
 }
 
-function serializeMultipart(fields: readonly TransportMultipartField[]): SerializedMultipartField[] {
+function serializeMultipart(
+  fields: readonly TransportMultipartField[],
+): SerializedMultipartField[] {
   return fields.map((field) => {
     if (typeof field.value === "string") {
       return {
@@ -292,8 +294,9 @@ export class VirtualTwitterTransport implements TwitterTransport {
     }
 
     const setCookieHeader = result.headers["set-cookie"] ?? "";
-    const touchesSessionCookie =
-      /(?:^|[;,\s])(?:ct0|auth_token|gt|twid|guest_id|kdt|att)=/i.test(setCookieHeader);
+    const touchesSessionCookie = /(?:^|[;,\s])(?:ct0|auth_token|gt|twid|guest_id|kdt|att)=/i.test(
+      setCookieHeader,
+    );
     const shouldSyncCookies =
       touchesSessionCookie ||
       req.url.includes("/guest/activate") ||

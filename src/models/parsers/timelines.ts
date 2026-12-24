@@ -6,7 +6,16 @@ import type {
   TwitterList,
   User,
 } from "../types.ts";
-import { asArr, asRec, bool, num, parseAbbreviatedCount, path, str, type Rec } from "./primitives.ts";
+import {
+  asArr,
+  asRec,
+  bool,
+  num,
+  parseAbbreviatedCount,
+  path,
+  str,
+  type Rec,
+} from "./primitives.ts";
 import { parseTweet, parseUser } from "./entities.ts";
 
 export function findInstructions(root: unknown): readonly unknown[] {
@@ -112,8 +121,7 @@ function collectEntriesAndCursors(raw: unknown): {
         const mi = asRec(moduleItem);
         const miId = str(mi?.entryId) ?? str(mi?.entry_id) ?? entryId;
         const miItem = asRec(mi?.item);
-        const miContent =
-          asRec(miItem?.itemContent) ?? asRec(miItem?.item_content) ?? miItem;
+        const miContent = asRec(miItem?.itemContent) ?? asRec(miItem?.item_content) ?? miItem;
         if (miContent) {
           const miCursorType = str(miContent.cursorType) ?? str(miContent.cursor_type);
           const miCursorVal = str(miContent.value);
@@ -150,7 +158,8 @@ function collectEntriesAndCursors(raw: unknown): {
       str(entry.entry_type) ??
       str(content?.entryType) ??
       str(content?.entry_type);
-    const isPinned = instPinned || entryType === "TimelinePinEntry" || entryId.startsWith("pinned-");
+    const isPinned =
+      instPinned || entryType === "TimelinePinEntry" || entryId.startsWith("pinned-");
     inspectContent(entry.content, entryId, isPinned, false);
   };
 
@@ -302,7 +311,8 @@ export function parseNotifications(raw: unknown): TimelinePage<NotificationItem>
     const itemContent =
       asRec(entry.content.itemContent) ?? asRec(entry.content.item_content) ?? entry.content;
     const notif = asRec(itemContent.notification) ?? itemContent;
-    const id = str(notif.id) ?? str(notif.notification_id) ?? str(notif.entryId) ?? str(entry.entryId);
+    const id =
+      str(notif.id) ?? str(notif.notification_id) ?? str(notif.entryId) ?? str(entry.entryId);
     const message =
       str(path(notif, "rich_message", "text")) ??
       str(path(notif, "message", "text")) ??
@@ -350,7 +360,10 @@ export function parseNotifications(raw: unknown): TimelinePage<NotificationItem>
     items.push({
       id,
       timestampMs:
-        str(notif.timestampMs) ?? str(notif.timestamp_ms) ?? str(notif.sortIndex) ?? str(notif.sort_index),
+        str(notif.timestampMs) ??
+        str(notif.timestamp_ms) ??
+        str(notif.sortIndex) ??
+        str(notif.sort_index),
       message,
       icon: str(path(notif, "icon", "id")) ?? str(notif.icon),
       tweetIds,
@@ -390,9 +403,7 @@ export function parseTrends(raw: unknown): TimelinePage<TrendItem> {
       name,
       query: urlQuery ?? name,
       context:
-        str(metadata?.domain_context) ??
-        str(metadata?.domainContext) ??
-        str(trend.social_context),
+        str(metadata?.domain_context) ?? str(metadata?.domainContext) ?? str(trend.social_context),
       tweetCount: parseAbbreviatedCount(
         metadata?.meta_description ?? metadata?.metaDescription ?? trend.tweet_count,
       ),

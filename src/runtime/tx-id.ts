@@ -76,10 +76,7 @@ export async function discoverTxIdModuleUrl(
               const idx = body.indexOf(spec);
               const windowSlice =
                 idx >= 0 ? body.slice(Math.max(0, idx - 320), idx + spec.length + 320) : body;
-              if (
-                TX_LOADER_HINT.test(windowSlice) ||
-                /\.default\s*\(\s*\)/.test(windowSlice)
-              ) {
+              if (TX_LOADER_HINT.test(windowSlice) || /\.default\s*\(\s*\)/.test(windowSlice)) {
                 return new URL(spec, entry.url).href;
               }
             }
@@ -128,7 +125,10 @@ export async function discoverTxIdModuleUrl(
   return resolution.value;
 }
 
-async function ensureVerificationMetaAndSvgs(session: VirtualSession, getSnapshot: () => Promise<NetworkLogSnapshot>): Promise<number> {
+async function ensureVerificationMetaAndSvgs(
+  session: VirtualSession,
+  getSnapshot: () => Promise<NetworkLogSnapshot>,
+): Promise<number> {
   const adaptive = await readAdaptiveBootState(session);
 
   // Restore <meta name="twitter-site-verification"> if hydration removed or mutated <head>.
@@ -155,7 +155,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession, getSnapsho
   }
 
   let animCount = await session.eval<number>(
-    'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+    "document.querySelectorAll('svg[id^=\"loading-x-anim-\"]').length",
   );
   if (animCount > 0) return animCount;
 
@@ -167,16 +167,14 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession, getSnapsho
       if (host) host.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});
     })()`);
     animCount = await session.eval<number>(
-      'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+      "document.querySelectorAll('svg[id^=\"loading-x-anim-\"]').length",
     );
     if (animCount > 0) return animCount;
   }
 
   // Fallback: recover exact SSR SVGs from captured HTML responses.
   const snapshot = await getSnapshot();
-  const svgHits = await snapshot.grep(
-    /<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g,
-  );
+  const svgHits = await snapshot.grep(/<svg[^>]*id="loading-x-anim-\d+"[^>]*>[\s\S]*?<\/svg>/g);
   const byId = new Map<string, string>();
   for (const hit of svgHits) {
     const svg = hit.match;
@@ -192,7 +190,7 @@ async function ensureVerificationMetaAndSvgs(session: VirtualSession, getSnapsho
       if (host) host.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});
     })()`);
     animCount = await session.eval<number>(
-      'document.querySelectorAll(\'svg[id^="loading-x-anim-"]\').length',
+      "document.querySelectorAll('svg[id^=\"loading-x-anim-\"]').length",
     );
   }
 

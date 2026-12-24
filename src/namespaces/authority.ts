@@ -36,10 +36,7 @@ export const SUBSCRIPTION_PRODUCT_IDS: Readonly<Record<SubscriptionBucket, reado
     "verified-organizations-beta-1",
   ],
   verified_org_free: ["verified-organizations-prod-1-2"],
-  verified_org_gov_paid: [
-    "verified-organizations-gov-prod-1",
-    "verified-organizations-gov-test-1",
-  ],
+  verified_org_gov_paid: ["verified-organizations-gov-prod-1", "verified-organizations-gov-test-1"],
   verified_org_gov_free: ["verified-organizations-gov-prod-1-2"],
   verified_org_legacy: ["verified-organizations-prod-1-1"],
   verified_org_affiliate: [
@@ -174,10 +171,7 @@ export interface AuthorityContext {
 
 export type CommunityViewerRole = "Admin" | "Moderator" | "Member" | "NonMember";
 
-function isFlagTrue(
-  flags: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-): boolean {
+function isFlagTrue(flags: Readonly<Record<string, unknown>> | undefined, key: string): boolean {
   const val = flags?.[key];
   return val === true || val === "true";
 }
@@ -279,9 +273,7 @@ export function parseViewerStanding(
   options?: { readonly isDelegated?: boolean; readonly canAccessPayments?: boolean },
 ): ViewerStanding {
   const viewerNode =
-    asRec(getPath(raw, "data", "viewer_v2")) ??
-    asRec(getPath(raw, "data", "viewer")) ??
-    asRec(raw);
+    asRec(getPath(raw, "data", "viewer_v2")) ?? asRec(getPath(raw, "data", "viewer")) ?? asRec(raw);
   const userNode =
     asRec(getPath(viewerNode, "user_results", "result")) ??
     asRec(getPath(raw, "data", "user", "result")) ??
@@ -315,9 +307,7 @@ export function parseViewerStanding(
     isRestrictedSession: viewerNode?.is_tfe_restricted_session === true,
     isActiveCreator: viewerNode?.is_active_creator === true,
     hasGraduatedAccess:
-      typeof userNode?.has_graduated_access === "boolean"
-        ? userNode.has_graduated_access
-        : null,
+      typeof userNode?.has_graduated_access === "boolean" ? userNode.has_graduated_access : null,
     isSuspended: getPath(userNode, "privacy", "suspended") === true,
     isProtected: getPath(userNode, "privacy", "protected") === true,
     isBlueVerified:
@@ -447,9 +437,7 @@ export function getCommunityRole(communityRaw: unknown): {
     communityRaw;
   const rawRole = getPath(unwrapped, "viewer_relationship", "role");
   const role: CommunityViewerRole =
-    rawRole === "Admin" || rawRole === "Moderator" || rawRole === "Member"
-      ? rawRole
-      : "NonMember";
+    rawRole === "Admin" || rawRole === "Moderator" || rawRole === "Member" ? rawRole : "NonMember";
   return { role, canModerate: role === "Admin" || role === "Moderator" };
 }
 
@@ -457,9 +445,7 @@ export function getCommunityRole(communityRaw: unknown): {
 export function canEditList(listRaw: unknown, viewerId: string | null): boolean {
   if (!viewerId) return false;
   const unwrapped =
-    getPath(listRaw, "data", "list_by_rest_id_v2") ??
-    getPath(listRaw, "data", "list") ??
-    listRaw;
+    getPath(listRaw, "data", "list_by_rest_id_v2") ?? getPath(listRaw, "data", "list") ?? listRaw;
   const ownerId =
     getPath(unwrapped, "owner_results", "result", "rest_id") ??
     getPath(unwrapped, "user_results", "result", "rest_id");
@@ -552,9 +538,7 @@ export function createAuthorityNamespace(
       if (!Array.isArray(groups)) return false;
       return groups.some((group) => {
         const result = getPath(group, "handle_results", "result");
-        return (
-          getPath(result, "__typename") === "User" && getPath(result, "rest_id") === targetId
-        );
+        return getPath(result, "__typename") === "User" && getPath(result, "rest_id") === targetId;
       });
     },
 

@@ -5,7 +5,10 @@ export interface DraftsNamespace {
   save(postTweetRequest: Readonly<Record<string, unknown>>): Promise<unknown>;
   delete(draftTweetIds: readonly string[]): Promise<unknown>;
   scheduled(): Promise<unknown>;
-  schedule(executeAt: number, postTweetRequest: Readonly<Record<string, unknown>>): Promise<unknown>;
+  schedule(
+    executeAt: number,
+    postTweetRequest: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
   deleteScheduled(scheduledTweetId: string): Promise<unknown>;
 }
 

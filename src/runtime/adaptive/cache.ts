@@ -21,7 +21,9 @@ export function loadRuntimeDiscoveryCache(
   const filePath = join(resolve(cacheDir), "runtime-discovery.json");
   if (!existsSync(filePath)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<RuntimeDiscoveryCacheEntry>;
+    const parsed = JSON.parse(
+      readFileSync(filePath, "utf8"),
+    ) as Partial<RuntimeDiscoveryCacheEntry>;
     if (!parsed || parsed.entryUrl !== entryUrl) return null;
     return {
       entryUrl: parsed.entryUrl,

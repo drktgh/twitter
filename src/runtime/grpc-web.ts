@@ -133,7 +133,9 @@ export async function callGrpcWeb(
     "content-type": format === "proto" ? "application/grpc-web+proto" : "application/grpc-web+json",
     accept: format === "proto" ? "application/grpc-web+proto" : "application/grpc-web+json",
     "x-grpc-web": "1",
-    ...(options.timeoutMs !== undefined ? { "grpc-timeout": `${Math.max(1, Math.trunc(options.timeoutMs))}m` } : {}),
+    ...(options.timeoutMs !== undefined
+      ? { "grpc-timeout": `${Math.max(1, Math.trunc(options.timeoutMs))}m` }
+      : {}),
     ...options.headers,
   };
 
@@ -176,7 +178,8 @@ export async function callGrpcWeb(
   );
   if (Number.isFinite(effectiveStatus) && effectiveStatus !== 0) {
     throw new TwitterApiError(
-      effectiveMessage ?? `gRPC-Web ${options.service}/${options.method} failed with status ${effectiveStatus}`,
+      effectiveMessage ??
+        `gRPC-Web ${options.service}/${options.method} failed with status ${effectiveStatus}`,
       {
         status: resp.status,
         url,

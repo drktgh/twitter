@@ -98,9 +98,7 @@ function buildNetworkSnapshot(
  * strategies run zero extra bridge RPCs. Falls back to `session.network.grep/findScript`
  * only if `log()` is empty (preserving compatibility with minimal mock sessions).
  */
-export async function captureNetworkSnapshot(
-  session: VirtualSession,
-): Promise<NetworkLogSnapshot> {
+export async function captureNetworkSnapshot(session: VirtualSession): Promise<NetworkLogSnapshot> {
   const entries = await session.network.log().catch(() => [] as NetworkLogEntry[]);
   return buildNetworkSnapshot(session, entries);
 }
@@ -117,9 +115,12 @@ export async function refreshNetworkSnapshot(
     return captureNetworkSnapshot(session);
   }
   const filter = previous.maxSeq > 0 ? { sinceSeq: previous.maxSeq } : undefined;
-  const logFn = session.network.log as (
-    filter?: { readonly sinceSeq?: number; readonly urlPattern?: string; readonly includeBodies?: boolean; readonly limit?: number },
-  ) => Promise<NetworkLogEntry[]>;
+  const logFn = session.network.log as (filter?: {
+    readonly sinceSeq?: number;
+    readonly urlPattern?: string;
+    readonly includeBodies?: boolean;
+    readonly limit?: number;
+  }) => Promise<NetworkLogEntry[]>;
   const delta = await logFn.call(session.network, filter).catch(() => [] as NetworkLogEntry[]);
   if (delta.length === 0) {
     return previous;
@@ -136,7 +137,6 @@ export async function refreshNetworkSnapshot(
   return buildNetworkSnapshot(session, delta);
 }
 
-
 export function detectEntryUrlFromSnapshot(snapshot: NetworkLogSnapshot): string | null {
   for (const entry of snapshot.entries) {
     if (/entry-client[^\s]*\.js(?:[?#]|$)/i.test(entry.url)) {
@@ -148,10 +148,12 @@ export function detectEntryUrlFromSnapshot(snapshot: NetworkLogSnapshot): string
 
 /** Detect the live `entry-client*.js` URL via metadata-only `network.log({ includeBodies: false })`. */
 export async function detectEntryUrlLightweight(session: VirtualSession): Promise<string | null> {
-  const logFn = session.network.log as (
-    filter?: { readonly includeBodies?: boolean },
-  ) => Promise<NetworkLogEntry[]>;
-  const entries = await logFn.call(session.network, { includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
+  const logFn = session.network.log as (filter?: {
+    readonly includeBodies?: boolean;
+  }) => Promise<NetworkLogEntry[]>;
+  const entries = await logFn
+    .call(session.network, { includeBodies: false })
+    .catch(() => [] as NetworkLogEntry[]);
   for (const entry of entries) {
     if (/entry-client[^\s]*\.js(?:[?#]|$)/i.test(entry.url)) {
       return entry.url;

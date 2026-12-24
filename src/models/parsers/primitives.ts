@@ -71,7 +71,8 @@ export function parseAbbreviatedCount(value: unknown): number | null {
   const base = Number(match[1].replace(/,/g, ""));
   if (!Number.isFinite(base)) return null;
   const suffix = match[2]?.toUpperCase();
-  const mult = suffix === "B" ? 1_000_000_000 : suffix === "M" ? 1_000_000 : suffix === "K" ? 1_000 : 1;
+  const mult =
+    suffix === "B" ? 1_000_000_000 : suffix === "M" ? 1_000_000 : suffix === "K" ? 1_000 : 1;
   return Math.round(base * mult);
 }
 

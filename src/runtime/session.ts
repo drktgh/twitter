@@ -305,7 +305,11 @@ export class VirtualRuntime implements AsyncDisposable {
       },
       this.options.virtualTransport,
     );
-    logTiming("boot.createVirtual", tCreate, `shared=${Boolean(this.options.virtualTransport)} bin=${bridgeBinaryPath ?? "auto"}`);
+    logTiming(
+      "boot.createVirtual",
+      tCreate,
+      `shared=${Boolean(this.options.virtualTransport)} bin=${bridgeBinaryPath ?? "auto"}`,
+    );
 
     const rulesToAdd: NetworkRule[] = [];
     if (this.options.blockHeavyAssets !== false) {
@@ -338,19 +342,21 @@ export class VirtualRuntime implements AsyncDisposable {
     const syncStarted = Date.now();
     await session.clock.sync?.();
     this.logger.debug({ phase: "goto", hostNow: syncStarted }, "virtual clock synced");
-    logTiming("boot.goto", tGoto, `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`);
+    logTiming(
+      "boot.goto",
+      tGoto,
+      `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`,
+    );
     const tSnap = performance.now();
-    const lightEntryUrl = this.options.cacheDir
-      ? await detectEntryUrlLightweight(session)
-      : null;
+    const lightEntryUrl = this.options.cacheDir ? await detectEntryUrlLightweight(session) : null;
     const preCachedDiscovery =
       this.options.cacheDir && lightEntryUrl
         ? loadRuntimeDiscoveryCache(this.options.cacheDir, lightEntryUrl)
         : null;
     const warmBootHit = Boolean(
       preCachedDiscovery?.txModuleUrl &&
-        preCachedDiscovery?.bearerToken &&
-        preCachedDiscovery?.guestActivatePath,
+      preCachedDiscovery?.bearerToken &&
+      preCachedDiscovery?.guestActivatePath,
     );
     let snapshot: NetworkLogSnapshot | null = warmBootHit
       ? null
@@ -402,7 +408,11 @@ export class VirtualRuntime implements AsyncDisposable {
       this.guestActivatePath = guestHits[0]?.captures[0] ?? this.guestActivatePath;
     }
 
-    logTiming("boot.postDiscovery", tPost, `cached=${Boolean(cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath)}`);
+    logTiming(
+      "boot.postDiscovery",
+      tPost,
+      `cached=${Boolean(cachedDiscovery?.bearerToken && cachedDiscovery?.guestActivatePath)}`,
+    );
     this.lastSnapshot = snapshot;
     this.entryUrl = entryUrl;
     this.cachedDiscovery = cachedDiscovery;
@@ -439,8 +449,8 @@ export class VirtualRuntime implements AsyncDisposable {
     const tHydrate = performance.now();
     const warmCache = Boolean(
       this.cachedDiscovery?.castleSdkUrl &&
-        this.cachedDiscovery?.castlePublicKey &&
-        this.cachedDiscovery?.bearerToken,
+      this.cachedDiscovery?.castlePublicKey &&
+      this.cachedDiscovery?.bearerToken,
     );
     if (warmCache && !force) {
       await this.settleHydration(this.session, 1, 100);
@@ -453,11 +463,7 @@ export class VirtualRuntime implements AsyncDisposable {
     this.hydrated = true;
   }
 
-  async settleHydration(
-    session: VirtualSession,
-    maxSteps = 6,
-    stepMs = 350,
-  ): Promise<void> {
+  async settleHydration(session: VirtualSession, maxSteps = 6, stepMs = 350): Promise<void> {
     // Never call `runAllTimers()` here: X schedules 30-minute background timers,
     // which would fast-forward V8's `Date.now()` +30 minutes into the future and
     // trigger Castle timestamp-skew rejections on `begin_login`. Bounded steps flush

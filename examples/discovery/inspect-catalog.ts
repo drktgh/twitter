@@ -27,9 +27,7 @@ process.stdout.write(
       bookmarkOperations: bookmarkOps.graphql.map(
         (op) => `${op.name} [${op.kind} ${op.request.method ?? "?"}]`,
       ),
-      favoriteTweet: favOp
-        ? { id: favOp.id, method: favOp.request.method, url: favOp.url }
-        : null,
+      favoriteTweet: favOp ? { id: favOp.id, method: favOp.request.method, url: favOp.url } : null,
       resolvedProviders,
     },
     null,

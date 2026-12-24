@@ -5,7 +5,13 @@ import { TwitterClient } from "../client.ts";
 import { createSharedVirtualTransport } from "../runtime/session.ts";
 import type { XApiCatalog } from "../discovery/catalog/index.ts";
 import { TwitterApiError } from "../errors.ts";
-import { resolveLogger, serializeError, startTimer, type LogLevel, type TwitterLogger } from "../logger.ts";
+import {
+  resolveLogger,
+  serializeError,
+  startTimer,
+  type LogLevel,
+  type TwitterLogger,
+} from "../logger.ts";
 import type { ViewerStanding } from "../namespaces/authority.ts";
 import type { TwitterTransport } from "../types.ts";
 import { ArenaGroupGuard, ArenaSafetyError, wrapGuardedTransport } from "./guard.ts";
@@ -232,9 +238,14 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
   }
 
   const closeClients: TwitterClient[] = [];
-  const loginErrors: Array<{ readonly slot: ArenaSlot; readonly username: string; readonly error: string }> = [];
+  const loginErrors: Array<{
+    readonly slot: ArenaSlot;
+    readonly username: string;
+    readonly error: string;
+  }> = [];
 
-  const needsSharedBridge = !dryRun && !options.virtualTransport && options.accounts.some((acc) => !acc.transport);
+  const needsSharedBridge =
+    !dryRun && !options.virtualTransport && options.accounts.some((acc) => !acc.transport);
   const sharedBridge: VirtualRpcTransport | undefined =
     options.virtualTransport ?? (needsSharedBridge ? createSharedVirtualTransport() : undefined);
   const ownsSharedBridge = needsSharedBridge && !options.virtualTransport;
@@ -251,7 +262,11 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
     slotLog.info("slot boot start");
     let baseClient: TwitterClient;
     const wrapTransport = (t: TwitterTransport): TwitterTransport =>
-      wrapGuardedTransport(wrapRecordingTransport(t, recorder, acc.slot), guard, slotLog.child({ module: "guard" }));
+      wrapGuardedTransport(
+        wrapRecordingTransport(t, recorder, acc.slot),
+        guard,
+        slotLog.child({ module: "guard" }),
+      );
     if (acc.transport) {
       baseClient = new TwitterClient({
         transport: acc.transport,
@@ -288,7 +303,10 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
             }
           }
         } catch (err) {
-          slotLog.error({ elapsedMs: bootElapsed(), error: serializeError(err) }, "slot login failed");
+          slotLog.error(
+            { elapsedMs: bootElapsed(), error: serializeError(err) },
+            "slot login failed",
+          );
           loginErrors.push({
             slot: acc.slot,
             username: acc.username,
@@ -414,7 +432,10 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
             });
             continue;
           }
-          if (step.requiresPremium && (freeAccountsOnly || !Object.values(handles).some((h) => h?.isPremium))) {
+          if (
+            step.requiresPremium &&
+            (freeAccountsOnly || !Object.values(handles).some((h) => h?.isPremium))
+          ) {
             skipped += 1;
             stepResults.push({
               scenarioId: scenario.id,

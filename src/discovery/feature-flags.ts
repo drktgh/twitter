@@ -188,8 +188,7 @@ function evalLiteral(node: unknown): { readonly ok: true; readonly value: Featur
       const target = evalLiteral(callee.object);
       const sep = evalLiteral(node.arguments[0]);
       if (target && typeof target.value === "string" && sep && typeof sep.value === "string") {
-        const limit =
-          node.arguments.length >= 2 ? evalLiteral(node.arguments[1]) : null;
+        const limit = node.arguments.length >= 2 ? evalLiteral(node.arguments[1]) : null;
         if (limit && typeof limit.value === "number") {
           return { ok: true, value: target.value.split(sep.value, limit.value) };
         }
@@ -271,7 +270,11 @@ export function extractFeatureSwitchDefaults(source: string): FeatureSwitchDefau
     let raw: string | null = null;
     if (node.type === "Literal" && typeof node.value === "string") {
       raw = node.value;
-    } else if (node.type === "TemplateLiteral" && Array.isArray(node.expressions) && node.expressions.length === 0) {
+    } else if (
+      node.type === "TemplateLiteral" &&
+      Array.isArray(node.expressions) &&
+      node.expressions.length === 0
+    ) {
       raw = evalTemplateLiteral(node);
     }
     if (!raw || raw.length < 200) return;

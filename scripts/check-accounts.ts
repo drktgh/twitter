@@ -29,9 +29,7 @@ const slotFilter = slotsArg
         .filter(Boolean),
     )
   : null;
-const accounts = slotFilter
-  ? cfg.accounts.filter((a) => slotFilter.has(a.slot))
-  : cfg.accounts;
+const accounts = slotFilter ? cfg.accounts.filter((a) => slotFilter.has(a.slot)) : cfg.accounts;
 
 if (accounts.length === 0) {
   process.stderr.write(
@@ -204,7 +202,11 @@ try {
 }
 
 const slotOrder = new Map(accounts.map((a, i) => [a.slot, i]));
-results.sort((a, b) => (slotOrder.get(a.slot as ArenaAccountConfig["slot"]) ?? 99) - (slotOrder.get(b.slot as ArenaAccountConfig["slot"]) ?? 99));
+results.sort(
+  (a, b) =>
+    (slotOrder.get(a.slot as ArenaAccountConfig["slot"]) ?? 99) -
+    (slotOrder.get(b.slot as ArenaAccountConfig["slot"]) ?? 99),
+);
 
 let passed = 0;
 let failed = 0;
@@ -228,7 +230,9 @@ for (const r of results) {
 }
 
 const totalMs = Math.round(performance.now() - totalStart);
-process.stdout.write(`\nChecked ${results.length} account(s) in ${totalMs}ms: ${passed} ok, ${failed} failed.\n`);
+process.stdout.write(
+  `\nChecked ${results.length} account(s) in ${totalMs}ms: ${passed} ok, ${failed} failed.\n`,
+);
 if (failed > 0) {
   process.exitCode = 1;
 }

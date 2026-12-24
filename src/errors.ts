@@ -216,8 +216,7 @@ export class TwitterApiError extends TwitterError {
   /** True when GraphQL extensions match `x-web`'s client validation predicate (`ZP`). */
   get isClientValidationError(): boolean {
     return this.errors.some(
-      (e) =>
-        e.source === "Client" && (e.kind === "Validation" || e.name === "BadRequestError"),
+      (e) => e.source === "Client" && (e.kind === "Validation" || e.name === "BadRequestError"),
     );
   }
 

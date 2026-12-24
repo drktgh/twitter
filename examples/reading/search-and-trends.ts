@@ -35,7 +35,11 @@ process.stdout.write(
         media: mediaHits.items.length,
         typeahead,
       },
-      trends: trends.items.map((item) => ({ rank: item.rank, name: item.name, context: item.context })),
+      trends: trends.items.map((item) => ({
+        rank: item.rank,
+        name: item.name,
+        context: item.context,
+      })),
       forYouCount: forYou.items.length,
       hasExplore: Boolean(explore),
       news,

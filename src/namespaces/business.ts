@@ -266,10 +266,13 @@ export function createDevicesNamespace(core: ClientCore): DevicesNamespace {
     passkeys: () => core.graphql("passkeyQuery", { requireAuth: true }),
     loginVerification: () => core.graphql("login_verificationQuery", { requireAuth: true }),
     twoFactorSettings: (userId) =>
-      core.rest(`/1.1/strato/column/User/${encodeURIComponent(userId)}/account-security/twoFactorAuthSettings2`, {
-        method: "GET",
-        requireAuth: true,
-      }),
+      core.rest(
+        `/1.1/strato/column/User/${encodeURIComponent(userId)}/account-security/twoFactorAuthSettings2`,
+        {
+          method: "GET",
+          requireAuth: true,
+        },
+      ),
   };
 }
 

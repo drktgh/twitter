@@ -4,7 +4,10 @@ export interface ArticlesNamespace {
   getByEntityId(articleEntityId: string): Promise<unknown>;
   getByTweetId(restId: string): Promise<unknown>;
   readerMode(restId: string): Promise<unknown>;
-  list(userId: string, options?: { readonly count?: number; readonly lifecycle?: string }): Promise<unknown>;
+  list(
+    userId: string,
+    options?: { readonly count?: number; readonly lifecycle?: string },
+  ): Promise<unknown>;
   createDraft(title: string, contentState: unknown): Promise<unknown>;
   updateTitle(articleEntityId: string, title: string): Promise<unknown>;
   updateContent(articleEntity: string, contentState: unknown): Promise<unknown>;
@@ -67,7 +70,9 @@ export function createArticlesNamespace(core: ClientCore): ArticlesNamespace {
         requireAuth: true,
         variables: {
           articleEntityId,
-          ...(options.conversationControl ? { conversationControl: options.conversationControl } : {}),
+          ...(options.conversationControl
+            ? { conversationControl: options.conversationControl }
+            : {}),
           ...(options.tweetText ? { tweetText: options.tweetText } : {}),
           ...(options.visibilitySetting ? { visibilitySetting: options.visibilitySetting } : {}),
         },

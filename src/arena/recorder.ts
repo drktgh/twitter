@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { EMAIL_RE, REDACTED, REDACTED_EMAIL, SENSITIVE_BODY_KEYS, redactHeaders, redactValue } from "../logger.ts";
+import {
+  EMAIL_RE,
+  REDACTED,
+  REDACTED_EMAIL,
+  SENSITIVE_BODY_KEYS,
+  redactHeaders,
+  redactValue,
+} from "../logger.ts";
 import type { TransportRequest, TransportResponse, TwitterTransport } from "../types.ts";
 
 export type ExchangeKind = "graphql" | "rest" | "grpc-web";
@@ -29,9 +36,7 @@ export interface RecordedExchange {
 export { redactHeaders, redactValue };
 
 function normalizeRestKey(urlObj: URL): string {
-  const parts = urlObj.pathname
-    .split("/")
-    .map((seg) => (/^\d{5,}$/.test(seg) ? ":id" : seg));
+  const parts = urlObj.pathname.split("/").map((seg) => (/^\d{5,}$/.test(seg) ? ":id" : seg));
   return parts.join("/") || "/";
 }
 
@@ -50,9 +55,7 @@ function classifyRequest(req: TransportRequest): {
   }
 
   const headerEntries = Object.entries(req.headers ?? {});
-  const isGrpcWeb = headerEntries.some(
-    ([k, v]) => k.toLowerCase() === "x-grpc-web" && v === "1",
-  );
+  const isGrpcWeb = headerEntries.some(([k, v]) => k.toLowerCase() === "x-grpc-web" && v === "1");
   if (isGrpcWeb) {
     return {
       kind: "grpc-web",
@@ -88,7 +91,9 @@ function classifyRequest(req: TransportRequest): {
 
   const query: Record<string, string> = {};
   for (const [k, v] of urlObj.searchParams.entries()) {
-    query[k] = SENSITIVE_BODY_KEYS.has(k.toLowerCase()) ? REDACTED : v.replace(EMAIL_RE, REDACTED_EMAIL);
+    query[k] = SENSITIVE_BODY_KEYS.has(k.toLowerCase())
+      ? REDACTED
+      : v.replace(EMAIL_RE, REDACTED_EMAIL);
   }
   let parsedBody: unknown;
   if (req.formFields) {
@@ -135,7 +140,12 @@ function extractErrorCodes(body: unknown): readonly number[] {
 }
 
 function safeFileSegment(key: string): string {
-  return key.replace(/^\/+/, "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 100) || "root";
+  return (
+    key
+      .replace(/^\/+/, "")
+      .replace(/[^A-Za-z0-9._-]+/g, "_")
+      .slice(0, 100) || "root"
+  );
 }
 
 /**
@@ -164,7 +174,8 @@ export class FlightRecorder {
   ): RecordedExchange {
     this.seq += 1;
     const cls = classifyRequest(req);
-    const bodyPayload = resp.json ?? (resp.text.length > 0 && resp.text.length < 65_536 ? resp.text : null);
+    const bodyPayload =
+      resp.json ?? (resp.text.length > 0 && resp.text.length < 65_536 ? resp.text : null);
     const redactedBody = redactValue(bodyPayload);
 
     const exchange: RecordedExchange = {
@@ -251,9 +262,16 @@ export function wrapRecordingTransport(
     ...(transport.signRequestHeaders
       ? { signRequestHeaders: (req) => transport.signRequestHeaders?.(req) ?? Promise.resolve({}) }
       : {}),
-    ...(transport.stream ? { stream: (req) => transport.stream?.(req) as AsyncIterable<Uint8Array> } : {}),
+    ...(transport.stream
+      ? { stream: (req) => transport.stream?.(req) as AsyncIterable<Uint8Array> }
+      : {}),
     ...(transport.exportStorageState
-      ? { exportStorageState: () => transport.exportStorageState?.() as ReturnType<NonNullable<TwitterTransport["exportStorageState"]>> }
+      ? {
+          exportStorageState: () =>
+            transport.exportStorageState?.() as ReturnType<
+              NonNullable<TwitterTransport["exportStorageState"]>
+            >,
+        }
       : {}),
     ...(transport.close ? { close: () => transport.close?.() ?? Promise.resolve() } : {}),
   };

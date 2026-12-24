@@ -1,9 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import {
-  parseRelayOperations,
-  type DiscoveredGraphQLOperation,
-} from "./catalog/index.ts";
+import { parseRelayOperations, type DiscoveredGraphQLOperation } from "./catalog/index.ts";
 
 export const DEFAULT_XCHAT_MANIFEST_URL = "https://chat.x.com/embed-v1.json";
 export const DEFAULT_XCALLS_MANIFEST_URL = "https://call.x.com/embed-v1.json";
@@ -183,10 +180,7 @@ export function parseKotlinApolloOperations(
  * Extract Relay ops, Kotlin Apollo ops, WebSocket URLs, Juicebox WASM/realms,
  * and ConnectRPC/gRPC-Web service paths from a single federated remote chunk.
  */
-export function parseFederatedChunkSignals(
-  source: string,
-  chunk: string,
-): FederatedChunkSignals {
+export function parseFederatedChunkSignals(source: string, chunk: string): FederatedChunkSignals {
   const relayOps = parseRelayOperations(source, chunk);
   const kotlinApolloOps = parseKotlinApolloOperations(source, chunk);
 

@@ -83,10 +83,7 @@ function lookupRawFlag(flags: Readonly<Record<string, unknown>>, flagName: strin
   return unwrapFlagValue(flags[flagName]);
 }
 
-function evaluateBinding(
-  binding: ProviderBinding,
-  ctx: ResolveProvidersContext,
-): unknown {
+function evaluateBinding(binding: ProviderBinding, ctx: ResolveProvidersContext): unknown {
   switch (binding.kind) {
     case "viewer_logged_in":
       return ctx.isLoggedIn;

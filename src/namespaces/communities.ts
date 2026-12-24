@@ -29,7 +29,12 @@ export interface CommunitiesNamespace {
   moderationLogBanned(communityId: string, options?: PageOptions): Promise<unknown>;
   rules(communityId: string): Promise<unknown>;
   createRule(communityId: string, name: string, description: string): Promise<unknown>;
-  updateRule(communityId: string, ruleId: string, name: string, description: string): Promise<unknown>;
+  updateRule(
+    communityId: string,
+    ruleId: string,
+    name: string,
+    description: string,
+  ): Promise<unknown>;
   removeRule(communityId: string, ruleId: string): Promise<unknown>;
   reorderRules(communityId: string, ruleIds: readonly string[]): Promise<unknown>;
   spamKeywords(communityId: string): Promise<unknown>;
@@ -57,17 +62,26 @@ export function createCommunitiesNamespace(core: ClientCore): CommunitiesNamespa
     home: (options = {}) =>
       core.graphql("communitiesHomeQuery", {
         requireAuth: true,
-        variables: { count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
     homeRanked: (options = {}) =>
       core.graphql("communitiesHomeRankedQuery", {
         requireAuth: true,
-        variables: { count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
     memberships: (options = {}) =>
       core.graphql("communitiesMembershipsQuery", {
         requireAuth: true,
-        variables: { count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
     search: (query) => core.graphql("communitiesSearchResultsQuery", { variables: { query } }),
     join: (communityId) =>
@@ -151,24 +165,38 @@ export function createCommunitiesNamespace(core: ClientCore): CommunitiesNamespa
         variables: { communityId, userId, role },
       }),
     moderationLog: (communityId) =>
-      core.graphql("communityModerationLogQuery", { requireAuth: true, variables: { communityId } }),
+      core.graphql("communityModerationLogQuery", {
+        requireAuth: true,
+        variables: { communityId },
+      }),
     moderationLogPosts: (communityId, options = {}) =>
       core.graphql("communityModerationLogPostsPageQuery", {
         requireAuth: true,
-        variables: { communityId, count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          communityId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
     moderationLogMembers: (communityId, options = {}) =>
       core.graphql("communityModerationLogMembersPageQuery", {
         requireAuth: true,
-        variables: { communityId, count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          communityId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
     moderationLogBanned: (communityId, options = {}) =>
       core.graphql("communityModerationLogBannedPageQuery", {
         requireAuth: true,
-        variables: { communityId, count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          communityId,
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       }),
-    rules: (communityId) =>
-      core.graphql("CommunityRulesQuery", { variables: { communityId } }),
+    rules: (communityId) => core.graphql("CommunityRulesQuery", { variables: { communityId } }),
     createRule: (communityId, name, description) =>
       core.graphql("communityRulesSettingsCreateMutation", {
         method: "POST",

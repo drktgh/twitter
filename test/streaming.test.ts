@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { createTwitterClient } from "../src/client.ts";
 import type { XApiCatalog } from "../src/discovery/catalog/index.ts";
 import { parseNdjsonStream, parseSseStream } from "../src/runtime/streaming.ts";
-import type { StreamRequest, TransportRequest, TransportResponse, TwitterTransport } from "../src/types.ts";
+import type {
+  StreamRequest,
+  TransportRequest,
+  TransportResponse,
+  TwitterTransport,
+} from "../src/types.ts";
 
 async function* chunkBytes(parts: readonly string[]): AsyncGenerator<Uint8Array, void, void> {
   const enc = new TextEncoder();
@@ -15,11 +20,7 @@ describe("streaming parsers & transports", () => {
   test("parseNdjsonStream handles split UTF-8 lines, CRLF, concatenated objects, and trailing tail", async () => {
     const out: unknown[] = [];
     for await (const item of parseNdjsonStream(
-      chunkBytes([
-        '{"a":1}\r\n{"b":"hé',
-        'llo"}\n{"c":3}{"d":4}\n\n',
-        '{"tail":true}',
-      ]),
+      chunkBytes(['{"a":1}\r\n{"b":"hé', 'llo"}\n{"c":3}{"d":4}\n\n', '{"tail":true}']),
     )) {
       out.push(item);
     }
@@ -66,7 +67,7 @@ describe("streaming parsers & transports", () => {
         if (req.url.includes("/2/grok/add_response.json")) {
           yield enc.encode('{"result":{"message":"Hi"}}\n{"result":{"message":"!"}}\n');
         } else {
-          yield enc.encode("event: config\ndata: {\"session_id\":\"lp_1\"}\n\n");
+          yield enc.encode('event: config\ndata: {"session_id":"lp_1"}\n\n');
         }
       },
     };

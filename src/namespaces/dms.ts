@@ -2,7 +2,10 @@ import type { SseEvent } from "../types.ts";
 import type { ClientCore } from "./index.ts";
 
 export interface DmsNamespace {
-  inbox(options?: { readonly cursor?: string; readonly includeQuality?: boolean }): Promise<unknown>;
+  inbox(options?: {
+    readonly cursor?: string;
+    readonly includeQuality?: boolean;
+  }): Promise<unknown>;
   conversation(conversationId: string, options?: { readonly maxId?: string }): Promise<unknown>;
   send(
     conversationId: string,
@@ -81,12 +84,15 @@ export function createDmsNamespace(core: ClientCore): DmsNamespace {
     },
 
     markRead(conversationId, lastReadEventId) {
-      return core.rest(`/1.1/dm/conversation/${encodeURIComponent(conversationId)}/mark_read.json`, {
-        method: "POST",
-        contentType: "form",
-        requireAuth: true,
-        body: { last_read_event_id: lastReadEventId },
-      });
+      return core.rest(
+        `/1.1/dm/conversation/${encodeURIComponent(conversationId)}/mark_read.json`,
+        {
+          method: "POST",
+          contentType: "form",
+          requireAuth: true,
+          body: { last_read_event_id: lastReadEventId },
+        },
+      );
     },
 
     addReaction(conversationId, dmId, reactionKey) {

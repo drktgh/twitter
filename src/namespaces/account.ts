@@ -34,7 +34,11 @@ export interface AccountNamespace {
     readonly tokenHash?: string;
     readonly timestampMs?: number;
     readonly variables?: Readonly<Record<string, unknown>>;
-  }): Promise<{ readonly keyPair: CryptoKeyPair; readonly spkiBase64: string; readonly response: unknown }>;
+  }): Promise<{
+    readonly keyPair: CryptoKeyPair;
+    readonly spkiBase64: string;
+    readonly response: unknown;
+  }>;
 }
 
 function parseSettings(raw: unknown): AccountSettings {

@@ -37,7 +37,14 @@ if (selectedAccounts.length === 0) {
 const report = await runArena({
   accounts: selectedAccounts,
   scenarios: ARENA_SCENARIOS,
-  ...(suiteArg ? { suiteFilter: suiteArg.split(",").map((s) => s.trim()).filter(Boolean) } : {}),
+  ...(suiteArg
+    ? {
+        suiteFilter: suiteArg
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      }
+    : {}),
   arenaDir: cfg.arenaDir,
   pacingMs: cfg.pacingMs,
   freeAccountsOnly: cfg.freeAccountsOnly,

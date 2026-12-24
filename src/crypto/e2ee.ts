@@ -250,11 +250,10 @@ export function rawEcdsaToDer(rawSignature: Uint8Array): Uint8Array {
 
 /** Generate an ECDSA P-256 keypair for X Web Session Binding (`CreateWebSessionBind`). */
 export async function generateEcdsaSessionKeyPair(): Promise<CryptoKeyPair> {
-  return crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"],
-  );
+  return crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
 }
 
 /** Export an ECDSA P-256 public key as base64-encoded SPKI bytes. */

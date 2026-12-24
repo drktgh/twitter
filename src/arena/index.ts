@@ -1,8 +1,4 @@
-export {
-  ArenaGroupGuard,
-  ArenaSafetyError,
-  wrapGuardedTransport,
-} from "./guard.ts";
+export { ArenaGroupGuard, ArenaSafetyError, wrapGuardedTransport } from "./guard.ts";
 
 export {
   FlightRecorder,

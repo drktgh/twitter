@@ -55,12 +55,16 @@ function makeCatalog(extraOps: readonly DiscoveredGraphQLOperation[] = []): XApi
         op("retweetButtonUnretweetMutation", "mutation"),
         op("tweetFavoritersQuery", "query"),
         op("tweetRetweetersQuery", "query"),
-        op("viewerQuery", "query", ["__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider"]),
+        op("viewerQuery", "query", [
+          "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider",
+        ]),
         op("UserByScreenName", "query"),
         op("UserTweets", "query"),
         op("followersQuery", "query"),
         op("followingQuery", "query"),
-        op("HomeTimeline", "query", ["__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider"]),
+        op("HomeTimeline", "query", [
+          "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider",
+        ]),
         op("HomeLatestTimelineQuery", "query"),
         op("SearchByRawQuery", "query"),
         op("BookmarkTimeline", "query"),
@@ -78,7 +82,11 @@ function makeCatalog(extraOps: readonly DiscoveredGraphQLOperation[] = []): XApi
   };
 }
 
-function okResp(url: string, json: unknown, headers: Readonly<Record<string, string>> = {}): TransportResponse {
+function okResp(
+  url: string,
+  json: unknown,
+  headers: Readonly<Record<string, string>> = {},
+): TransportResponse {
   return { ok: true, status: 200, url, headers, text: JSON.stringify(json), json };
 }
 
@@ -91,17 +99,39 @@ describe("TwitterClient (mock transport)", () => {
         calls.push(req);
         let json: unknown = { data: { ok: true } };
         if (req.url.includes("CreateTweet")) {
-          json = { data: { create_tweet: { tweet_results: { result: { rest_id: "t1", legacy: { full_text: "hi" } } } } } };
+          json = {
+            data: {
+              create_tweet: {
+                tweet_results: { result: { rest_id: "t1", legacy: { full_text: "hi" } } },
+              },
+            },
+          };
         } else if (req.url.includes("deleteTweetMutation")) {
           json = { data: { delete_tweet: { tweet_results: {} } } };
         } else if (req.url.includes("viewerQuery") || req.url.includes("UserByScreenName")) {
-          json = { data: { viewer: { user_results: { result: { rest_id: "u1", core: { screen_name: "me", name: "Me" } } } }, user_result_by_screen_name: { result: { rest_id: "u2", core: { screen_name: "x", name: "X" } } } } };
+          json = {
+            data: {
+              viewer: {
+                user_results: {
+                  result: { rest_id: "u1", core: { screen_name: "me", name: "Me" } },
+                },
+              },
+              user_result_by_screen_name: {
+                result: { rest_id: "u2", core: { screen_name: "x", name: "X" } },
+              },
+            },
+          };
         } else if (req.url.includes("ListByIdQuery")) {
           json = { data: { list_by_rest_id_v2: { id_str: "l1", name: "Dev" } } };
         } else if (req.url.includes("ListCreate")) {
           json = { data: { list_create_v2: { list: { id_str: "l2", name: "New" } } } };
         } else if (req.url.includes("account/settings.json")) {
-          json = { screen_name: "me", language: "en", protected: false, discoverable_by_email: true };
+          json = {
+            screen_name: "me",
+            language: "en",
+            protected: false,
+            discoverable_by_email: true,
+          };
         } else if (req.url.includes("media/upload.json")) {
           json = { media_id_string: "m99", size: 4 };
         } else if (req.url.includes("friendships/create.json")) {
@@ -194,7 +224,9 @@ describe("TwitterClient (mock transport)", () => {
     expect(first?.requireAuth).toBeUndefined();
     expect(first?.keepalive).toBe(true);
     expect(first?.timeoutMs).toBe(4_321);
-    expect(first?.url).toBe("https://x.com/i/api/graphql/id_DelegationStrippedOp/DelegationStrippedOp");
+    expect(first?.url).toBe(
+      "https://x.com/i/api/graphql/id_DelegationStrippedOp/DelegationStrippedOp",
+    );
     expect(first?.headers?.["x-twitter-polling"]).toBe("true");
     expect(first?.headers?.["x-act-as-user-id"]).toBeUndefined();
     expect(first?.headers?.["x-contributor-version"]).toBeUndefined();
@@ -206,7 +238,9 @@ describe("TwitterClient (mock transport)", () => {
     const second = calls[1];
     expect(second?.method).toBe("POST");
     expect(second?.url).toBe("https://x.com/i/api/graphql");
-    expect(typeof second?.body === "string" && JSON.parse(second.body).query).toContain("NonPersistedOp");
+    expect(typeof second?.body === "string" && JSON.parse(second.body).query).toContain(
+      "NonPersistedOp",
+    );
 
     const rawResp = (await client.rest("/1.1/test.json", { raw: true })) as TransportResponse;
     expect(rawResp.headers["x-custom-resp"]).toBe("yes");
@@ -284,7 +318,9 @@ describe("TwitterClient (mock transport)", () => {
         },
       },
     });
-    await expect(noRetryClient.graphql("TweetDetail")).rejects.toBeInstanceOf(TwitterRateLimitError);
+    await expect(noRetryClient.graphql("TweetDetail")).rejects.toBeInstanceOf(
+      TwitterRateLimitError,
+    );
   });
 
   test("users.getById resolves via setupProfileFlowSlotViewerProfileQuery, UsersByRestIds, and fallback chain", async () => {
@@ -298,7 +334,11 @@ describe("TwitterClient (mock transport)", () => {
     const c1 = createTwitterClient({
       catalog: makeCatalog([op("setupProfileFlowSlotViewerProfileQuery", "query")]),
       transport: mkTransport(() => ({
-        data: { user_result_by_rest_id: { result: { rest_id: "783214", core: { screen_name: "x", name: "X" } } } },
+        data: {
+          user_result_by_rest_id: {
+            result: { rest_id: "783214", core: { screen_name: "x", name: "X" } },
+          },
+        },
       })),
     });
     expect((await c1.users.getById("783214"))?.username).toBe("x");
@@ -316,7 +356,13 @@ describe("TwitterClient (mock transport)", () => {
       transport: mkTransport((req) =>
         req.url.includes("intentFollowUserByRestIdQuery")
           ? { data: { user_result_by_rest_id: { result: { core: { screen_name: "x" } } } } }
-          : { data: { user_result_by_screen_name: { result: { rest_id: "783214", core: { screen_name: "x", name: "X Corp" } } } } },
+          : {
+              data: {
+                user_result_by_screen_name: {
+                  result: { rest_id: "783214", core: { screen_name: "x", name: "X Corp" } },
+                },
+              },
+            },
       ),
     });
     const full = await c3.users.getById("783214");
@@ -347,7 +393,10 @@ describe("TwitterClient (mock transport)", () => {
                               itemContent: {
                                 itemType: "TimelineUser",
                                 user_results: {
-                                  result: { rest_id: "42", core: { screen_name: "tigerman", name: "Tiger Man" } },
+                                  result: {
+                                    rest_id: "42",
+                                    core: { screen_name: "tigerman", name: "Tiger Man" },
+                                  },
                                 },
                               },
                             },
@@ -380,13 +429,23 @@ describe("TwitterClient (mock transport)", () => {
           calls.push(req);
           if (req.url.includes("command=APPEND") && failAppendOnce) {
             failAppendOnce = false;
-            return { ok: false, status: 503, url: req.url, headers: {}, text: "unavailable", json: null };
+            return {
+              ok: false,
+              status: 503,
+              url: req.url,
+              headers: {},
+              text: "unavailable",
+              json: null,
+            };
           }
           if (req.formFields?.command === "INIT") {
             return okResp(req.url, { media_id_string: "vid1" });
           }
           if (req.formFields?.command === "FINALIZE") {
-            return okResp(req.url, { media_id_string: "vid1", processing_info: { state: "succeeded" } });
+            return okResp(req.url, {
+              media_id_string: "vid1",
+              processing_info: { state: "succeeded" },
+            });
           }
           return okResp(req.url, { ok: true });
         },
@@ -415,13 +474,19 @@ describe("TwitterClient (mock transport)", () => {
       transport: {
         isAuthenticated: true,
         async request(req): Promise<TransportResponse> {
-          if (req.formFields?.command === "INIT") return okResp(req.url, { media_id_string: "stuck" });
-          return okResp(req.url, { processing_info: { state: "in_progress", check_after_secs: 0.05 } });
+          if (req.formFields?.command === "INIT")
+            return okResp(req.url, { media_id_string: "stuck" });
+          return okResp(req.url, {
+            processing_info: { state: "in_progress", check_after_secs: 0.05 },
+          });
         },
       },
     });
     await expect(
-      timeoutClient.media.upload(new Uint8Array([1, 2]), { mimeType: "video/mp4", maxPollAttempts: 1 }),
+      timeoutClient.media.upload(new Uint8Array([1, 2]), {
+        mimeType: "video/mp4",
+        maxPollAttempts: 1,
+      }),
     ).rejects.toThrow("timed out");
   });
 
@@ -433,15 +498,33 @@ describe("TwitterClient (mock transport)", () => {
         calls.push(req);
         if (req.url.includes("UserByScreenName")) {
           return okResp(req.url, {
-            data: { user_result_by_screen_name: { result: { rest_id: "777", core: { screen_name: "tigerman", name: "Tiger Man" } } } },
+            data: {
+              user_result_by_screen_name: {
+                result: { rest_id: "777", core: { screen_name: "tigerman", name: "Tiger Man" } },
+              },
+            },
           });
         }
         if (req.url.includes("account/multi/list.json")) {
           return okResp(req.url, {
-            users: [{ user_id: "101", screen_name: "acct_one", name: "One", avatar_image_url: null, is_protected: false }],
+            users: [
+              {
+                user_id: "101",
+                screen_name: "acct_one",
+                name: "One",
+                avatar_image_url: null,
+                is_protected: false,
+              },
+            ],
           });
         }
-        return okResp(req.url, { data: { create_tweet: { tweet_results: { result: { rest_id: "d1", legacy: { full_text: "ok" } } } } } });
+        return okResp(req.url, {
+          data: {
+            create_tweet: {
+              tweet_results: { result: { rest_id: "d1", legacy: { full_text: "ok" } } },
+            },
+          },
+        });
       },
     };
 
@@ -467,7 +550,11 @@ describe("TwitterClient (mock transport)", () => {
       transport,
     });
 
-    await client.tweets.create("Promo", { paidPartnership: true, aiGenerated: true, aiDetectionSource: "GrokSignature" });
+    await client.tweets.create("Promo", {
+      paidPartnership: true,
+      aiGenerated: true,
+      aiDetectionSource: "GrokSignature",
+    });
     const createCall = calls.find((c) => c.url.includes("CreateTweet"));
     const createBody = typeof createCall?.body === "string" ? JSON.parse(createCall.body) : {};
     expect(createBody.variables.content_disclosure_options).toEqual({
@@ -488,7 +575,9 @@ describe("TwitterClient (mock transport)", () => {
     expect(calls.some((c) => c.url.includes("contentDisclosureModalUpdateMutation"))).toBe(true);
     expect(calls.some((c) => c.url.includes("contentDisclosureModalRemoveMutation"))).toBe(true);
     expect(calls.some((c) => c.url.includes("brandPartnerReviewApproveMutation"))).toBe(true);
-    expect(calls.some((c) => c.url.includes("brandPartnerReviewApproveCreatorMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("brandPartnerReviewApproveCreatorMutation"))).toBe(
+      true,
+    );
     expect(calls.some((c) => c.url.includes("brandPartnerReviewDenyMutation"))).toBe(true);
 
     // asLoggedInAccount strips delegation headers even when actAsUserId is set.

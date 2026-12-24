@@ -8,7 +8,9 @@ function pickPrimaryPublic(ctx: ArenaContext): ArenaAccountHandle {
 function pickPeer(ctx: ArenaContext, primary: ArenaAccountHandle): ArenaAccountHandle | null {
   return (
     ctx.publicAccounts.find((h) => h.slot !== primary.slot) ??
-    Object.values(ctx.accounts).find((h): h is ArenaAccountHandle => Boolean(h && h.slot !== primary.slot)) ??
+    Object.values(ctx.accounts).find((h): h is ArenaAccountHandle =>
+      Boolean(h && h.slot !== primary.slot),
+    ) ??
     null
   );
 }
@@ -35,7 +37,8 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
   {
     id: "S1",
     name: "standing-and-authority",
-    description: "Inspect viewer claims, standing, account settings, user lookups, and free-tier edit gates.",
+    description:
+      "Inspect viewer claims, standing, account settings, user lookups, and free-tier edit gates.",
     steps: [
       {
         name: "viewer-claims-and-standing",
@@ -109,7 +112,8 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
   {
     id: "S2",
     name: "content-lifecycle",
-    description: "Create/read/engage/hide/disclosure lifecycle strictly among Arena accounts, with cleanup.",
+    description:
+      "Create/read/engage/hide/disclosure lifecycle strictly among Arena accounts, with cleanup.",
     steps: [
       {
         name: "create-and-read-test-tweet",
@@ -215,7 +219,8 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
   {
     id: "S3",
     name: "social-clash-and-errors",
-    description: "Mute/block/conversation-control clash strictly within Arena accounts and restore states.",
+    description:
+      "Mute/block/conversation-control clash strictly within Arena accounts and restore states.",
     steps: [
       {
         name: "mute-and-unmute-within-group",
@@ -251,7 +256,9 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
             });
           }
 
-          const protectedTweet = await priv.client.tweets.create(`[arena ${nonce()}] protected clash`);
+          const protectedTweet = await priv.client.tweets.create(
+            `[arena ${nonce()}] protected clash`,
+          );
           if (protectedTweet?.id) {
             ctx.guard.registerOwnedTweet(protectedTweet.id);
             ctx.registerCleanup(async () => {
@@ -397,7 +404,8 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
   {
     id: "S5",
     name: "discovery-communities-spaces-notes",
-    description: "Probe communities, notes, spaces/proxsee, cashtags, news, sports, elections, and media upload.",
+    description:
+      "Probe communities, notes, spaces/proxsee, cashtags, news, sports, elections, and media upload.",
     steps: [
       {
         name: "read-only-discovery-probes",
@@ -450,7 +458,8 @@ export const ARENA_SCENARIOS: readonly ArenaScenario[] = [
   {
     id: "S7",
     name: "business-and-entitlements",
-    description: "Probe free-tier responses across money, handles, studio, subscriptions, and premium.",
+    description:
+      "Probe free-tier responses across money, handles, studio, subscriptions, and premium.",
     steps: [
       {
         name: "free-tier-entitlement-probes",

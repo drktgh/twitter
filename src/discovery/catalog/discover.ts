@@ -37,8 +37,6 @@ const FETCH_TIMEOUT_MS = 20_000;
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
-
-
 interface AstNode {
   readonly type: string;
   readonly [key: string]: unknown;
@@ -295,7 +293,11 @@ function collectScopeBindings(fnNode: AstNode): Map<string, AstNode> {
   const body = fnNode.body;
   if (!isAstNode(body) || !Array.isArray(body.body)) return vars;
   for (const stmt of body.body) {
-    if (!isAstNode(stmt) || stmt.type !== "VariableDeclaration" || !Array.isArray(stmt.declarations)) {
+    if (
+      !isAstNode(stmt) ||
+      stmt.type !== "VariableDeclaration" ||
+      !Array.isArray(stmt.declarations)
+    ) {
       continue;
     }
     for (const decl of stmt.declarations) {
@@ -413,7 +415,11 @@ function walkAstWithEnclosing(
   node: unknown,
   enclosingRequest: AstNode | null,
   scopeVars: ReadonlyMap<string, AstNode>,
-  visit: (n: AstNode, enclosingRequest: AstNode | null, scopeVars: ReadonlyMap<string, AstNode>) => void,
+  visit: (
+    n: AstNode,
+    enclosingRequest: AstNode | null,
+    scopeVars: ReadonlyMap<string, AstNode>,
+  ) => void,
 ): void {
   if (!isAstNode(node)) return;
 
@@ -463,10 +469,7 @@ export function deriveAssetBase(entryUrl: string, fallback = X_ASSET_BASE): stri
 
 /** Detect whether a JS chunk contains X's startup feature-switch/error-code definitions. */
 export function isStartupBundleSource(source: string): boolean {
-  if (
-    source.includes("responsive_web_castle_public_key") &&
-    source.includes("featureSwitch")
-  ) {
+  if (source.includes("responsive_web_castle_public_key") && source.includes("featureSwitch")) {
     return true;
   }
   return (
@@ -490,8 +493,7 @@ export function discoverEntryUrl(html: string, assetBase = X_ASSET_BASE): string
   const anyAbsMatch = /https?:\/\/[^"'\\\s]+\/entry-client[^"'\\\s]*\.js/.exec(html);
   if (anyAbsMatch) return anyAbsMatch[0];
   // Tier 3: Relative or bare entry-client*.js reference
-  const relMatch =
-    /["'(]((?:\.\/)?(?:assets\/)?entry-client[^"'\\\s]+\.js)["')]/.exec(html);
+  const relMatch = /["'(]((?:\.\/)?(?:assets\/)?entry-client[^"'\\\s]+\.js)["')]/.exec(html);
   if (relMatch?.[1]) {
     const cleaned = relMatch[1].replace(/^\.\//, "");
     return new URL(cleaned, assetBase).href;
@@ -561,11 +563,7 @@ function normalizeChunkRef(spec: string, dir: string): string | null {
  * re-exports, and dynamic `import()`) plus manifest/URL fallbacks. Supports both root-level
  * and `assets/`-prefixed chunk layouts.
  */
-export function extractChunkRefs(
-  source: string,
-  file = "",
-  preparsedAst?: unknown,
-): string[] {
+export function extractChunkRefs(source: string, file = "", preparsedAst?: unknown): string[] {
   const found = new Set<string>();
   const rawDir = file ? posix.dirname(file.replace(/^\/+/, "")) : "";
   const dir = rawDir === "." ? "" : rawDir;
@@ -786,17 +784,42 @@ export function extractCallSiteMetadata(
 function defaultGraphQLHeaders(): RequestHeaderTemplate[] {
   return [
     { name: "content-type", value: "application/json", source: "GraphQL fetcher", when: "always" },
-    { name: "authorization", value: "Bearer <bearer token>", source: "client bearer token", when: "always" },
-    { name: "x-twitter-auth-type", value: "OAuth2Session", source: "auth_token cookie", when: "authenticated" },
+    {
+      name: "authorization",
+      value: "Bearer <bearer token>",
+      source: "client bearer token",
+      when: "always",
+    },
+    {
+      name: "x-twitter-auth-type",
+      value: "OAuth2Session",
+      source: "auth_token cookie",
+      when: "authenticated",
+    },
     { name: "x-csrf-token", value: "<ct0>", source: "ct0 cookie", when: "authenticated" },
-    { name: "x-client-transaction-id", value: "<generated transaction id>", source: "transaction-id module", when: "always" },
+    {
+      name: "x-client-transaction-id",
+      value: "<generated transaction id>",
+      source: "transaction-id module",
+      when: "always",
+    },
   ];
 }
 
 function defaultRestHeaders(): RequestHeaderTemplate[] {
   return [
-    { name: "authorization", value: "Bearer <bearer token>", source: "client bearer token", when: "always" },
-    { name: "x-twitter-auth-type", value: "OAuth2Session", source: "auth_token cookie", when: "authenticated" },
+    {
+      name: "authorization",
+      value: "Bearer <bearer token>",
+      source: "client bearer token",
+      when: "always",
+    },
+    {
+      name: "x-twitter-auth-type",
+      value: "OAuth2Session",
+      source: "auth_token cookie",
+      when: "authenticated",
+    },
     { name: "x-csrf-token", value: "<ct0>", source: "ct0 cookie", when: "authenticated" },
   ];
 }
@@ -900,12 +923,11 @@ export function parseRelayOperations(
         ? "POST"
         : "GET";
     const resolvedId = id ?? "";
-    const url = resolvedId ? `${X_API_ORIGIN}/graphql/${resolvedId}/${name}` : `${X_API_ORIGIN}/graphql`;
+    const url = resolvedId
+      ? `${X_API_ORIGIN}/graphql/${resolvedId}/${name}`
+      : `${X_API_ORIGIN}/graphql`;
     const existing = byName.get(name);
-    const mergedProvided = new Set<string>([
-      ...(existing?.providedVariables ?? []),
-      ...provided,
-    ]);
+    const mergedProvided = new Set<string>([...(existing?.providedVariables ?? []), ...provided]);
     const mergedVars = new Set<string>(existing?.variables ?? []);
 
     if (enclosingRequest) {
@@ -964,9 +986,16 @@ interface ChunkProviderIndex {
   readonly imports: Map<string, ImportRef>;
   readonly exports: Map<string, string>; // exportedName -> localName
   readonly localDefs: Map<string, AstNode>; // module-level localName -> RHS / FunctionDeclaration / ObjectExpression
-  readonly cjsModules: Map<string, { readonly localVars: Map<string, AstNode>; readonly exports: Map<string, CjsExportRef> }>; // moduleId -> bindings
+  readonly cjsModules: Map<
+    string,
+    { readonly localVars: Map<string, AstNode>; readonly exports: Map<string, CjsExportRef> }
+  >; // moduleId -> bindings
   readonly cjsAliases: Map<string, string>; // localIdent -> moduleId (from `var P = r("module-id")`)
-  readonly providedUses: Array<{ readonly key: string; readonly expr: AstNode; readonly modId: string | null }>;
+  readonly providedUses: Array<{
+    readonly key: string;
+    readonly expr: AstNode;
+    readonly modId: string | null;
+  }>;
   readonly helperRefs: {
     registerFnNames: Set<string>;
     requireFnNames: Set<string>;
@@ -1042,10 +1071,15 @@ function indexChunkForProviders(
       if (!isAstNode(hAst) || !Array.isArray(hAst.body)) continue;
       const roles = new Map<string, "register" | "require" | "defineExports">();
       walkAst(hAst, (n) => {
-        if (n.type !== "VariableDeclarator" || !isAstNode(n.id) || n.id.type !== "Identifier") return;
+        if (n.type !== "VariableDeclarator" || !isAstNode(n.id) || n.id.type !== "Identifier")
+          return;
         if (typeof n.id.name !== "string" || !isAstNode(n.init)) return;
-        if (n.init.type !== "ArrowFunctionExpression" && n.init.type !== "FunctionExpression") return;
-        if (astContainsString(n.init, "Shared chunk ") && astContainsString(n.init, "was not registered")) {
+        if (n.init.type !== "ArrowFunctionExpression" && n.init.type !== "FunctionExpression")
+          return;
+        if (
+          astContainsString(n.init, "Shared chunk ") &&
+          astContainsString(n.init, "was not registered")
+        ) {
           roles.set(n.id.name, "require");
         } else if (Array.isArray(n.init.params) && n.init.params.length === 2) {
           if (
@@ -1065,7 +1099,11 @@ function indexChunkForProviders(
         }
       });
       for (const stmt of hAst.body) {
-        if (isAstNode(stmt) && stmt.type === "ExportNamedDeclaration" && Array.isArray(stmt.specifiers)) {
+        if (
+          isAstNode(stmt) &&
+          stmt.type === "ExportNamedDeclaration" &&
+          Array.isArray(stmt.specifiers)
+        ) {
           for (const spec of stmt.specifiers) {
             if (
               isAstNode(spec) &&
@@ -1093,7 +1131,11 @@ function indexChunkForProviders(
     { readonly localVars: Map<string, AstNode>; readonly exports: Map<string, CjsExportRef> }
   >();
   const cjsAliases = new Map<string, string>();
-  const providedUses: Array<{ readonly key: string; readonly expr: AstNode; readonly modId: string | null }> = [];
+  const providedUses: Array<{
+    readonly key: string;
+    readonly expr: AstNode;
+    readonly modId: string | null;
+  }> = [];
   const registerFnNames = new Set<string>();
   const requireFnNames = new Set<string>();
   const defineExportsFnNames = new Set<string>();
@@ -1106,7 +1148,8 @@ function indexChunkForProviders(
         if (!specSrc || !specSrc.startsWith(".") || !Array.isArray(stmt.specifiers)) continue;
         const targetChunk = resolveRelativeChunk(path, specSrc);
         for (const spec of stmt.specifiers) {
-          if (!isAstNode(spec) || !isAstNode(spec.local) || spec.local.type !== "Identifier") continue;
+          if (!isAstNode(spec) || !isAstNode(spec.local) || spec.local.type !== "Identifier")
+            continue;
           if (typeof spec.local.name !== "string") continue;
           if (spec.type === "ImportNamespaceSpecifier") {
             imports.set(spec.local.name, { fromChunk: targetChunk, imported: "*" });
@@ -1389,7 +1432,10 @@ export function extractProviderBindings(
   };
 
   for (const [chunkPath, src] of chunks) {
-    if (!isRelevantProviderChunk(src) && !(src.includes("Shared chunk ") && src.includes("was not registered"))) {
+    if (
+      !isRelevantProviderChunk(src) &&
+      !(src.includes("Shared chunk ") && src.includes("was not registered"))
+    ) {
       continue;
     }
     const idx = indexChunkForProviders(chunkPath, src, helperCache, chunks);
@@ -1400,7 +1446,11 @@ export function extractProviderBindings(
   const factoryTargets = new Set<string>(); // `${chunkPath}::${localName}`
   for (const idx of indices.values()) {
     for (const [localName, def] of idx.localDefs) {
-      if (def.type !== "FunctionDeclaration" && def.type !== "FunctionExpression" && def.type !== "ArrowFunctionExpression") {
+      if (
+        def.type !== "FunctionDeclaration" &&
+        def.type !== "FunctionExpression" &&
+        def.type !== "ArrowFunctionExpression"
+      ) {
         continue;
       }
       if (
@@ -1420,7 +1470,11 @@ export function extractProviderBindings(
       if (imp && imp.imported !== "*") {
         const targetIdx = indices.get(imp.fromChunk);
         const exportedLocal = targetIdx?.exports.get(imp.imported);
-        if (targetIdx && exportedLocal && factoryTargets.has(`${targetIdx.path}::${exportedLocal}`)) {
+        if (
+          targetIdx &&
+          exportedLocal &&
+          factoryTargets.has(`${targetIdx.path}::${exportedLocal}`)
+        ) {
           return true;
         }
       }
@@ -1439,7 +1493,11 @@ export function extractProviderBindings(
   >();
   for (const idx of indices.values()) {
     for (const [modId, mod] of idx.cjsModules) {
-      globalCjsModules.set(modId, { chunkIdx: idx, localVars: mod.localVars, exports: mod.exports });
+      globalCjsModules.set(modId, {
+        chunkIdx: idx,
+        localVars: mod.localVars,
+        exports: mod.exports,
+      });
     }
   }
 
@@ -1457,13 +1515,25 @@ export function extractProviderBindings(
 
       const overrideDef = localOverride?.get(expr.name);
       if (overrideDef) {
-        const resolved = resolveBindingFromDef(idx, overrideDef, localOverride, enclosingModId, visited);
+        const resolved = resolveBindingFromDef(
+          idx,
+          overrideDef,
+          localOverride,
+          enclosingModId,
+          visited,
+        );
         if (resolved) return resolved;
       }
 
       const localDef = idx.localDefs.get(expr.name);
       if (localDef) {
-        const resolved = resolveBindingFromDef(idx, localDef, localOverride, enclosingModId, visited);
+        const resolved = resolveBindingFromDef(
+          idx,
+          localDef,
+          localOverride,
+          enclosingModId,
+          visited,
+        );
         if (resolved) return resolved;
       }
 
@@ -1495,8 +1565,9 @@ export function extractProviderBindings(
       typeof expr.property.name === "string"
     ) {
       const modId =
-        (enclosingModId ? idx.cjsAliases.get(`${enclosingModId}::${expr.object.name}`) : undefined) ??
-        idx.cjsAliases.get(expr.object.name);
+        (enclosingModId
+          ? idx.cjsAliases.get(`${enclosingModId}::${expr.object.name}`)
+          : undefined) ?? idx.cjsAliases.get(expr.object.name);
       if (modId) {
         const mod = globalCjsModules.get(modId);
         const expRef = mod?.exports.get(expr.property.name);
@@ -1538,7 +1609,8 @@ export function extractProviderBindings(
       if (def.arguments.length >= 3 && isAstNode(def.arguments[2])) {
         const transform = def.arguments[2];
         if (
-          (transform.type === "ArrowFunctionExpression" || transform.type === "FunctionExpression") &&
+          (transform.type === "ArrowFunctionExpression" ||
+            transform.type === "FunctionExpression") &&
           Array.isArray(transform.params) &&
           isAstNode(transform.params[0]) &&
           transform.params[0].type === "Identifier" &&
@@ -1546,10 +1618,14 @@ export function extractProviderBindings(
         ) {
           const paramName = transform.params[0].name;
           const body =
-            isAstNode(transform.body) && transform.body.type === "BlockStatement" && Array.isArray(transform.body.body)
+            isAstNode(transform.body) &&
+            transform.body.type === "BlockStatement" &&
+            Array.isArray(transform.body.body)
               ? (() => {
                   const first = transform.body.body[0];
-                  return isAstNode(first) && first.type === "ReturnStatement" && isAstNode(first.argument)
+                  return isAstNode(first) &&
+                    first.type === "ReturnStatement" &&
+                    isAstNode(first.argument)
                     ? first.argument
                     : null;
                 })()
@@ -1560,7 +1636,8 @@ export function extractProviderBindings(
           if (body && body.type === "LogicalExpression" && body.operator === "||") {
             const left = body.left;
             const right = body.right;
-            const isParamLeft = isAstNode(left) && left.type === "Identifier" && left.name === paramName;
+            const isParamLeft =
+              isAstNode(left) && left.type === "Identifier" && left.name === paramName;
             if (
               isParamLeft &&
               isAstNode(right) &&
@@ -1596,20 +1673,43 @@ export function extractProviderBindings(
             }
           }
 
-          if (body && body.type === "BinaryExpression" && isAstNode(body.left) && body.left.type === "Identifier" && body.left.name === paramName) {
+          if (
+            body &&
+            body.type === "BinaryExpression" &&
+            isAstNode(body.left) &&
+            body.left.type === "Identifier" &&
+            body.left.name === paramName
+          ) {
             const rhs = staticPrimitive(body.right);
             if (rhs) {
               if (body.operator === ">" && typeof rhs.value === "number") {
-                return { kind: "flag_gt", flag: flagName, threshold: rhs.value, defaultValue: Boolean(defaultValue) };
+                return {
+                  kind: "flag_gt",
+                  flag: flagName,
+                  threshold: rhs.value,
+                  defaultValue: Boolean(defaultValue),
+                };
               }
               if (body.operator === ">=" && typeof rhs.value === "number") {
-                return { kind: "flag_gte", flag: flagName, threshold: rhs.value, defaultValue: Boolean(defaultValue) };
+                return {
+                  kind: "flag_gte",
+                  flag: flagName,
+                  threshold: rhs.value,
+                  defaultValue: Boolean(defaultValue),
+                };
               }
               if (
                 (body.operator === "===" || body.operator === "==") &&
-                (typeof rhs.value === "string" || typeof rhs.value === "number" || typeof rhs.value === "boolean")
+                (typeof rhs.value === "string" ||
+                  typeof rhs.value === "number" ||
+                  typeof rhs.value === "boolean")
               ) {
-                return { kind: "flag_eq", flag: flagName, expected: rhs.value, defaultValue: Boolean(defaultValue) };
+                return {
+                  kind: "flag_eq",
+                  flag: flagName,
+                  expected: rhs.value,
+                  defaultValue: Boolean(defaultValue),
+                };
               }
             }
           }
@@ -1649,8 +1749,7 @@ export function extractProviderBindings(
           const target = idx.localDefs.get(nestedFn);
           if (
             target &&
-            (astContainsString(target, "auth_token") ||
-              astContainsString(target, "x-tfe-user-id"))
+            (astContainsString(target, "auth_token") || astContainsString(target, "x-tfe-user-id"))
           ) {
             return { kind: "viewer_logged_in" };
           }
@@ -1668,7 +1767,7 @@ export function extractProviderBindings(
   for (const idx of indices.values()) {
     for (const use of idx.providedUses) {
       if (Object.prototype.hasOwnProperty.call(bindings, use.key)) continue;
-      const modLocal = use.modId ? idx.cjsModules.get(use.modId)?.localVars ?? null : null;
+      const modLocal = use.modId ? (idx.cjsModules.get(use.modId)?.localVars ?? null) : null;
       const binding = resolveBindingFromExpr(idx, use.expr, modLocal, use.modId, new Set());
       if (binding) {
         bindings[use.key] = binding;
@@ -1735,12 +1834,8 @@ export function parseRestEndpoints(source: string, chunk: string): DiscoveredRes
 
     const existing = byPath.get(rawPath);
     if (existing) {
-      const mergedRequests = mergeRequestTemplates(
-        existing.requests ?? [existing.request],
-        [tpl],
-      );
-      const primary =
-        existing.request.method || !tpl.method ? existing.request : tpl;
+      const mergedRequests = mergeRequestTemplates(existing.requests ?? [existing.request], [tpl]);
+      const primary = existing.request.method || !tpl.method ? existing.request : tpl;
       byPath.set(rawPath, {
         ...existing,
         request: primary,
@@ -1766,11 +1861,16 @@ export function loadCatalogFile(path: string): XApiCatalog | null {
   if (!existsSync(path)) return null;
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<XApiCatalog>;
-    if (!parsed.graphql || !Array.isArray(parsed.graphql.operations) || !Array.isArray(parsed.rest)) {
+    if (
+      !parsed.graphql ||
+      !Array.isArray(parsed.graphql.operations) ||
+      !Array.isArray(parsed.rest)
+    ) {
       return null;
     }
     return {
-      generatedAt: typeof parsed.generatedAt === "string" ? parsed.generatedAt : new Date(0).toISOString(),
+      generatedAt:
+        typeof parsed.generatedAt === "string" ? parsed.generatedAt : new Date(0).toISOString(),
       origin: typeof parsed.origin === "string" ? parsed.origin : X_ORIGIN,
       build: typeof parsed.build === "string" ? parsed.build : null,
       entry: typeof parsed.entry === "string" ? parsed.entry : null,
@@ -1820,8 +1920,7 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   const origin = options.origin ?? X_ORIGIN;
   let assetBase = options.assetBase ?? X_ASSET_BASE;
   const cacheDir = options.cacheDir ? resolve(options.cacheDir) : undefined;
-  const catalogPath =
-    options.catalogPath ?? (cacheDir ? join(cacheDir, "x-apis.json") : undefined);
+  const catalogPath = options.catalogPath ?? (cacheDir ? join(cacheDir, "x-apis.json") : undefined);
 
   if (!options.refresh && catalogPath) {
     const cached = loadCatalogFile(catalogPath);
@@ -1867,7 +1966,8 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
     ? await discoverEntryFromSession(options.session)
     : null;
   if (!entryUrl) {
-    const fetchHtml = options.fetchHtml ?? (async (url: string) => (await fetchWithTimeout(url)).text());
+    const fetchHtml =
+      options.fetchHtml ?? (async (url: string) => (await fetchWithTimeout(url)).text());
     let html = await fetchHtml(origin);
     entryUrl = discoverEntryUrl(html, assetBase);
     if (!entryUrl) {
@@ -1902,7 +2002,10 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
       const src = await readChunk(chunk).catch(() => null);
       if (!src) continue;
 
-      if (!startupChunk && (STARTUP_CHUNK_FILENAME_PATTERN.test(chunk) || isStartupBundleSource(src))) {
+      if (
+        !startupChunk &&
+        (STARTUP_CHUNK_FILENAME_PATTERN.test(chunk) || isStartupBundleSource(src))
+      ) {
         startupChunk = chunk;
       }
       if (
@@ -2015,4 +2118,3 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   }
   return catalog;
 }
-

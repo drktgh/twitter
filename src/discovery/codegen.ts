@@ -148,13 +148,7 @@ export function generateCatalogTypes(
   if (includeFragments) {
     lines.push("export interface GraphQLFragments {");
     for (const fragName of Object.keys(fragments).sort()) {
-      const rendered = renderRelayShape(
-        fragments[fragName],
-        knownFragments,
-        0,
-        maxDepth,
-        true,
-      );
+      const rendered = renderRelayShape(fragments[fragName], knownFragments, 0, maxDepth, true);
       lines.push(`  readonly ${quoteKey(fragName)}: ${rendered};`);
     }
     lines.push("}", "");
@@ -170,9 +164,7 @@ export function generateCatalogTypes(
       lines.push(`  readonly ${quoteKey(op.name)}: Readonly<Record<string, unknown>>;`);
     } else {
       const fields = vars.map((v) =>
-        reqSet.has(v)
-          ? `readonly ${quoteKey(v)}: boolean`
-          : `readonly ${quoteKey(v)}?: unknown`,
+        reqSet.has(v) ? `readonly ${quoteKey(v)}: boolean` : `readonly ${quoteKey(v)}?: unknown`,
       );
       lines.push(`  readonly ${quoteKey(op.name)}: { ${fields.join("; ")} };`);
     }

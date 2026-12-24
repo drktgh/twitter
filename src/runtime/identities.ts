@@ -61,7 +61,9 @@ const IDENTITY_PROFILES: Readonly<Record<ClientIdentityPreset, ResolvedClientIde
 };
 
 /** Resolve an alternate X client identity preset (`web`, `mobile-web`, or `x-pro`). */
-export function resolveClientIdentity(preset: ClientIdentityPreset = "web"): ResolvedClientIdentity {
+export function resolveClientIdentity(
+  preset: ClientIdentityPreset = "web",
+): ResolvedClientIdentity {
   return IDENTITY_PROFILES[preset] ?? IDENTITY_PROFILES.web;
 }
 

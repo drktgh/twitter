@@ -4,7 +4,9 @@ interface AstNode {
   readonly type?: string;
   readonly value?: unknown;
   readonly source?: AstNode | null;
-  readonly quasis?: readonly { readonly value?: { readonly cooked?: string; readonly raw?: string } }[];
+  readonly quasis?: readonly {
+    readonly value?: { readonly cooked?: string; readonly raw?: string };
+  }[];
   readonly expressions?: readonly unknown[];
   readonly [key: string]: unknown;
 }
@@ -97,10 +99,7 @@ export function extractModuleSpecifiersFromAst(
  * into a global assignment (`window.<globalName> = ...`) using `oxc-parser` AST spans.
  * Falls back cleanly to `null` if no default export is present.
  */
-export function rewriteDefaultExportToGlobal(
-  source: string,
-  globalName: string,
-): string | null {
+export function rewriteDefaultExportToGlobal(source: string, globalName: string): string | null {
   try {
     const parsed = parseSync("esm.js", source, { sourceType: "module" });
     const body = parsed.program.body as unknown as readonly (AstNode & {

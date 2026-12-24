@@ -31,9 +31,24 @@ describe("adaptable runtime & AST-first discovery", () => {
     const res = await resolveWithStrategies<string>(
       "testCapability",
       [
-        { name: "primary", async tryResolve() { return null; } },
-        { name: "secondary", async tryResolve() { throw new Error("boom"); } },
-        { name: "fallback", async tryResolve() { return "ok"; } },
+        {
+          name: "primary",
+          async tryResolve() {
+            return null;
+          },
+        },
+        {
+          name: "secondary",
+          async tryResolve() {
+            throw new Error("boom");
+          },
+        },
+        {
+          name: "fallback",
+          async tryResolve() {
+            return "ok";
+          },
+        },
       ],
       { onDiagnostic: (d) => diagnostics.push(d) },
     );
@@ -96,7 +111,9 @@ describe("adaptable runtime & AST-first discovery", () => {
       ),
     ).toBe(true);
     expect(
-      isStartupBundleSource(`const errs = { BAD_AUTHENTICATION_DATA: 215, RATE_LIMIT_EXCEEDED: 88 };`),
+      isStartupBundleSource(
+        `const errs = { BAD_AUTHENTICATION_DATA: 215, RATE_LIMIT_EXCEEDED: 88 };`,
+      ),
     ).toBe(true);
     expect(isStartupBundleSource(`export const hello = "world";`)).toBe(false);
   });
@@ -268,7 +285,10 @@ describe("adaptable runtime & AST-first discovery", () => {
           return [
             {
               url: "https://abs.twimg.com/x-web/x-web/startup-1.js",
-              responseBody: 'const x=()=>import("./tx-9.js").then(e=>e.default()); const h={"Authorization":"Bearer ' + "A".repeat(48) + '"};',
+              responseBody:
+                'const x=()=>import("./tx-9.js").then(e=>e.default()); const h={"Authorization":"Bearer ' +
+                "A".repeat(48) +
+                '"};',
             },
           ];
         },
@@ -283,7 +303,9 @@ describe("adaptable runtime & AST-first discovery", () => {
 
     const snapshot = await captureNetworkSnapshot(session);
     const txUrl = await discoverTxIdModuleUrl(session, { snapshot });
-    const bearerHits = await snapshot.grep(/Authorization["':=\s]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i);
+    const bearerHits = await snapshot.grep(
+      /Authorization["':=\s]+(Bearer\s+[A-Za-z0-9%_=-]{40,})/i,
+    );
     expect(txUrl).toBe("https://abs.twimg.com/x-web/x-web/tx-9.js");
     expect(bearerHits).toHaveLength(1);
     expect(logCalls).toBe(1);
@@ -360,7 +382,9 @@ describe("adaptable runtime & AST-first discovery", () => {
       },
       network: {
         async log() {
-          return [{ url: "https://abs.twimg.com/x-web/x-web/entry-client-v1.js", responseBody: "" }];
+          return [
+            { url: "https://abs.twimg.com/x-web/x-web/entry-client-v1.js", responseBody: "" },
+          ];
         },
         async grep() {
           throw new Error("should not grep when cachedModuleUrl succeeds");
@@ -382,7 +406,6 @@ describe("adaptable runtime & AST-first discovery", () => {
     expect(await tx.generate("/", "GET")).toBe("tx-token-123");
   });
 
-
   test("refreshNetworkSnapshot fetches only delta entries via sinceSeq and preserves prior entries", async () => {
     const seenFilters: unknown[] = [];
     const session = {
@@ -395,9 +418,7 @@ describe("adaptable runtime & AST-first discovery", () => {
               { seq: 5, url: "https://abs.twimg.com/entry-client-1.js", responseBody: "entry" },
             ];
           }
-          return [
-            { seq: 8, url: "https://abs.twimg.com/castle-1.js", responseBody: "castle" },
-          ];
+          return [{ seq: 8, url: "https://abs.twimg.com/castle-1.js", responseBody: "castle" }];
         },
       },
     } as unknown as VirtualSession;
@@ -443,6 +464,8 @@ describe("adaptable runtime & AST-first discovery", () => {
     });
     await rt.settleHydration(session, 12);
     expect(ticks).toBe(2);
-    expect(evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")'))).toBe(true);
+    expect(
+      evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")')),
+    ).toBe(true);
   });
 });

@@ -29,17 +29,32 @@ export function createStudioNamespace(core: ClientCore): StudioNamespace {
     audienceOverview: (params) =>
       core.graphql("audienceOverviewDataQuery", { requireAuth: true, variables: params }),
     postDetails: (restId) =>
-      core.graphql("postDetailsProviderQuery", { requireAuth: true, variables: { rest_id: restId } }),
+      core.graphql("postDetailsProviderQuery", {
+        requireAuth: true,
+        variables: { rest_id: restId },
+      }),
     postAudience: (params) =>
       core.graphql("postDetailsProviderAudienceQuery", { requireAuth: true, variables: params }),
     postFirst48Hours: (params) =>
-      core.graphql("postDetailsProviderFirst48HoursDataQuery", { requireAuth: true, variables: params }),
+      core.graphql("postDetailsProviderFirst48HoursDataQuery", {
+        requireAuth: true,
+        variables: params,
+      }),
     postLast48HoursOrganic: (params) =>
-      core.graphql("postDetailsProviderLast48HoursOrganicDataQuery", { requireAuth: true, variables: params }),
+      core.graphql("postDetailsProviderLast48HoursOrganicDataQuery", {
+        requireAuth: true,
+        variables: params,
+      }),
     postMetricsTotal: (params) =>
-      core.graphql("postDetailsProviderMetricsTotalQuery", { requireAuth: true, variables: params }),
+      core.graphql("postDetailsProviderMetricsTotalQuery", {
+        requireAuth: true,
+        variables: params,
+      }),
     postRealtime: (params) =>
-      core.graphql("postDetailsProviderRealtimeDataQuery", { requireAuth: true, variables: params }),
+      core.graphql("postDetailsProviderRealtimeDataQuery", {
+        requireAuth: true,
+        variables: params,
+      }),
     tweetAnalytics: (restId) =>
       core.graphql("tweetAnalyticsQuery", { requireAuth: true, variables: { restId } }),
     videoDetails: (params) =>
@@ -85,7 +100,10 @@ export function createInsightsNamespace(core: ClientCore): InsightsNamespace {
     overview: (params = {}) =>
       core.graphql("businessInsightsOverviewTabQuery", { requireAuth: true, variables: params }),
     monitorPosts: (params = {}) =>
-      core.graphql("businessInsightsMonitorTabPostsQuery", { requireAuth: true, variables: params }),
+      core.graphql("businessInsightsMonitorTabPostsQuery", {
+        requireAuth: true,
+        variables: params,
+      }),
     monitorFilters: (kind, limit = 25) =>
       core.graphql("businessInsightsMonitorTabFiltersQuery", {
         requireAuth: true,

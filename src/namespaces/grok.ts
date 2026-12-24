@@ -94,7 +94,8 @@ export function createGrokNamespace(core: ClientCore): GrokNamespace {
         ...(options.commerceXUserId ? { "x-xai-commerce-x-user-id": options.commerceXUserId } : {}),
         ...options.headers,
       };
-      const protocols = options.protocols ?? (options.authProtocol ? [options.authProtocol] : ["xai-x-user"]);
+      const protocols =
+        options.protocols ?? (options.authProtocol ? [options.authProtocol] : ["xai-x-user"]);
       return core.openWebSocket(options.url ?? "wss://grok.com", { headers, protocols });
     },
 

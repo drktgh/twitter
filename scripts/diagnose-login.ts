@@ -152,7 +152,14 @@ function inspectCastleToken(token: string): {
   } catch {
     headerHex = "<decode-error>";
   }
-  return { length: token.length, prefix, payloadLen: payload.length, decodedBytes, headerHex, validBase64Url };
+  return {
+    length: token.length,
+    prefix,
+    payloadLen: payload.length,
+    decodedBytes,
+    headerHex,
+    validBase64Url,
+  };
 }
 
 async function probeClock(session: VirtualSession): Promise<ClockProbe> {
@@ -181,9 +188,7 @@ async function probeDom(session: VirtualSession): Promise<DomProbe> {
 }
 
 function summarizeCookies(cookies: readonly CookieRecord[]): string[] {
-  return cookies
-    .map((c) => `${c.name}(len=${c.value.length},dom=${c.domain})`)
-    .sort();
+  return cookies.map((c) => `${c.name}(len=${c.value.length},dom=${c.domain})`).sort();
 }
 
 function redactHeaders(headers: Record<string, string>): Record<string, string> {
@@ -192,7 +197,11 @@ function redactHeaders(headers: Record<string, string>): Record<string, string> 
     const lk = k.toLowerCase();
     if (lk === "authorization") {
       out[k] = `Bearer <len=${v.length}>`;
-    } else if (lk === "x-csrf-token" || lk === "x-guest-token" || lk === "x-client-transaction-id") {
+    } else if (
+      lk === "x-csrf-token" ||
+      lk === "x-guest-token" ||
+      lk === "x-client-transaction-id"
+    ) {
       out[k] = `<len=${v.length} prefix=${v.slice(0, 8)}...>`;
     } else {
       out[k] = v;
@@ -310,7 +319,9 @@ async function runDiagnostic(
     locale,
     timezone,
     timeoutMs: 30_000,
-    ...(variant !== "no-cache" ? { cacheDir: ".cache", cacheResponses: true } : { cacheResponses: false }),
+    ...(variant !== "no-cache"
+      ? { cacheDir: ".cache", cacheResponses: true }
+      : { cacheResponses: false }),
     ...(variant === "no-block" ? { blockHeavyAssets: false } : { blockHeavyAssets: true }),
     ...(variant !== "fresh-bridge" ? { virtualTransport: sharedBridge } : {}),
     logger: log.child({ module: "session" }),
@@ -327,7 +338,10 @@ async function runDiagnostic(
     await runtime.ensureHydrated();
     clocks.postHydrate = await probeClock(session);
     const domAfterHydrate = await probeDom(session);
-    log.debug({ phase: "postHydrate", clock: clocks.postHydrate, dom: domAfterHydrate }, "hydration finished");
+    log.debug(
+      { phase: "postHydrate", clock: clocks.postHydrate, dom: domAfterHydrate },
+      "hydration finished",
+    );
 
     const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
     const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
@@ -336,8 +350,8 @@ async function runDiagnostic(
     const cachedDiscovery = runtime.discoveryCache;
     const usedCachedCastle = Boolean(
       cachedDiscovery?.castleSdkUrl &&
-        cachedDiscovery?.castlePublicKey &&
-        cachedDiscovery?.bearerToken,
+      cachedDiscovery?.castlePublicKey &&
+      cachedDiscovery?.bearerToken,
     );
 
     const discovery = await discoverCastleAndAuth(
@@ -403,7 +417,10 @@ async function runDiagnostic(
     await sleep(100);
     await session.clock.sync?.();
     clocks.postTelemetry = await probeClock(session);
-    log.debug({ phase: "postTelemetry", clock: clocks.postTelemetry, usedCachedCastle, needsGuestIdWarmup }, "telemetry finished");
+    log.debug(
+      { phase: "postTelemetry", clock: clocks.postTelemetry, usedCachedCastle, needsGuestIdWarmup },
+      "telemetry finished",
+    );
 
     if (!guestToken) {
       const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
@@ -412,7 +429,10 @@ async function runDiagnostic(
     if (!guestToken) {
       const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
       const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
+      const guestRes = await session.eval<{
+        readonly status: number;
+        readonly guest_token?: string;
+      }>(
         `async (url, auth, txId, lang) => {
           const resp = await fetch(url, {
             method: "POST",
@@ -443,7 +463,10 @@ async function runDiagnostic(
       (await session.debug.cookies()) as readonly CookieRecord[],
     );
 
-    const baseHeaders = async (url: string, method: "GET" | "POST"): Promise<Record<string, string>> => {
+    const baseHeaders = async (
+      url: string,
+      method: "GET" | "POST",
+    ): Promise<Record<string, string>> => {
       const [cookiesNow, txId] = await Promise.all([
         session.debug.cookies() as Promise<readonly CookieRecord[]>,
         tx.generateForUrl(url, method),
@@ -534,11 +557,15 @@ async function runDiagnostic(
       (await session.debug.cookies()) as readonly CookieRecord[],
     );
 
-    const logFn = session.network.log as (filter?: { includeBodies?: boolean }) => Promise<NetworkLogEntry[]>;
+    const logFn = session.network.log as (filter?: {
+      includeBodies?: boolean;
+    }) => Promise<NetworkLogEntry[]>;
     const netLog = await logFn({ includeBodies: false }).catch(() => [] as NetworkLogEntry[]);
     const isBlocked = (e: NetworkLogEntry): boolean => e.decision.toLowerCase().includes("block");
     const blocked = netLog.filter(isBlocked);
-    const non2xx = netLog.filter((e) => !isBlocked(e) && (e.status === null || e.status === 0 || e.status >= 400));
+    const non2xx = netLog.filter(
+      (e) => !isBlocked(e) && (e.status === null || e.status === 0 || e.status >= 400),
+    );
 
     const sessionToken = begin.decoded.uuids[0];
     return {
@@ -587,7 +614,9 @@ async function runDiagnostic(
 
 function printRun(run: DiagnosticRun): void {
   const status = run.ok ? "PASS" : "FAIL";
-  console.log(`\n=== [${status}] Slot ${run.slot} @${run.username} (variant=${run.variant}, ${run.totalMs}ms) ===`);
+  console.log(
+    `\n=== [${status}] Slot ${run.slot} @${run.username} (variant=${run.variant}, ${run.totalMs}ms) ===`,
+  );
   if (run.error) console.log(`  error: ${run.error}`);
   console.log(
     `  username: len=${run.usernameMeta.length} whitespace=${run.usernameMeta.hasWhitespace} nonAscii=${run.usernameMeta.nonAscii}`,
@@ -631,7 +660,9 @@ function printRun(run: DiagnosticRun): void {
     }
     if (label === "begin_login") {
       console.log(`    reqHeaders:  ${JSON.stringify(step.requestHeaders)}`);
-      console.log(`    decodedTokens (${step.decoded.tokens.length}): ${JSON.stringify(step.decoded.tokens.slice(0, 25))}`);
+      console.log(
+        `    decodedTokens (${step.decoded.tokens.length}): ${JSON.stringify(step.decoded.tokens.slice(0, 25))}`,
+      );
     }
   }
 }
@@ -652,7 +683,6 @@ function printComparison(runs: readonly DiagnosticRun[]): void {
     );
   }
 }
-
 
 function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
   const passed = runs.filter((r) => r.ok);
@@ -684,8 +714,7 @@ function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
   for (const key of keys) {
     const passSet = new Set(passed.map((r) => extract(r)[key]!));
     const failSet = new Set(failed.map((r) => extract(r)[key]!));
-    const allSame =
-      passSet.size === 1 && failSet.size === 1 && [...passSet][0] === [...failSet][0];
+    const allSame = passSet.size === 1 && failSet.size === 1 && [...passSet][0] === [...failSet][0];
     if (!allSame) {
       diffs.push({
         key,
@@ -695,7 +724,9 @@ function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
     }
   }
 
-  console.log(`\n=== PASS (${passed.map((r) => r.slot).join(",")}) vs FAIL (${failed.map((r) => r.slot).join(",")}) DIFF ===`);
+  console.log(
+    `\n=== PASS (${passed.map((r) => r.slot).join(",")}) vs FAIL (${failed.map((r) => r.slot).join(",")}) DIFF ===`,
+  );
   if (diffs.length === 0) {
     console.log("  No structural differences across tracked diagnostic fields.");
     return;
@@ -712,7 +743,8 @@ const paceMs = Number(getFlag("--pace") ?? "3000");
 const jsonOut = getFlag("--json");
 const logLevel = parseLogLevel(getFlag("--log-level") ?? process.env.TWITTER_LOG_LEVEL, "silent");
 const logFile = getFlag("--log-file") ?? process.env.TWITTER_LOG_FILE;
-const logFormat = (getFlag("--log-format") ?? process.env.TWITTER_LOG_FORMAT) === "json" ? "json" : "pretty";
+const logFormat =
+  (getFlag("--log-format") ?? process.env.TWITTER_LOG_FORMAT) === "json" ? "json" : "pretty";
 const diagLog = createLogger({
   level: logLevel,
   format: logFormat,
@@ -721,9 +753,7 @@ const diagLog = createLogger({
 });
 
 const cfg = loadArenaEnvConfig(envPath);
-const accounts = slotFilter
-  ? cfg.accounts.filter((a) => slotFilter.has(a.slot))
-  : cfg.accounts;
+const accounts = slotFilter ? cfg.accounts.filter((a) => slotFilter.has(a.slot)) : cfg.accounts;
 
 if (accounts.length === 0) {
   console.error(`No matching Arena accounts found in ${envPath}.`);
@@ -758,7 +788,19 @@ try {
 printComparison(runs);
 printPassFailDiff(runs);
 for (const r of runs) {
-  diagLog.info({ slot: r.slot, variant: r.variant, ok: r.ok, totalMs: r.totalMs, driftMs: r.clocks.preBegin?.driftMs, blocked: r.networkSummary.blocked, non2xx: r.networkSummary.non2xx, error: r.error }, "diagnostic run complete");
+  diagLog.info(
+    {
+      slot: r.slot,
+      variant: r.variant,
+      ok: r.ok,
+      totalMs: r.totalMs,
+      driftMs: r.clocks.preBegin?.driftMs,
+      blocked: r.networkSummary.blocked,
+      non2xx: r.networkSummary.non2xx,
+      error: r.error,
+    },
+    "diagnostic run complete",
+  );
 }
 
 if (jsonOut) {

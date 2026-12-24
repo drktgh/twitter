@@ -96,7 +96,15 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
         options.chunkSizeBytes ?? (isVideo ? DEFAULT_VIDEO_CHUNK_SIZE : DEFAULT_CHUNK_SIZE);
       const category = options.category ?? inferCategory(options.mimeType);
       const uploadPath = options.useV2 ? "/i/media/upload2.json" : "/i/media/upload.json";
-      log.debug({ uploadPath, totalBytes: bytes.byteLength, mimeType: options.mimeType, category: options.category }, "media upload INIT");
+      log.debug(
+        {
+          uploadPath,
+          totalBytes: bytes.byteLength,
+          mimeType: options.mimeType,
+          category: options.category,
+        },
+        "media upload INIT",
+      );
       const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
 
       const initRaw = await withRetries(
@@ -231,10 +239,13 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       throwIfAborted(options.signal);
       const resp = await fetch(sourceUrl, { signal: options.signal });
       if (!resp.ok) {
-        throw new TwitterApiError(`Failed to download media from ${sourceUrl} (HTTP ${resp.status})`, {
-          status: resp.status,
-          url: sourceUrl,
-        });
+        throw new TwitterApiError(
+          `Failed to download media from ${sourceUrl} (HTTP ${resp.status})`,
+          {
+            status: resp.status,
+            url: sourceUrl,
+          },
+        );
       }
       const headerMime = resp.headers.get("content-type")?.split(";")[0]?.trim();
       const mimeType = options.mimeType ?? (headerMime || "application/octet-stream");

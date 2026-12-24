@@ -17,14 +17,20 @@ export function createSafetyNamespace(core: ClientCore): SafetyNamespace {
     async blockedAccounts(options = {}) {
       const raw = await core.graphql("blockedAccountsQuery", {
         requireAuth: true,
-        variables: { count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       });
       return parseUserTimeline(raw);
     },
     async mutedAccounts(options = {}) {
       const raw = await core.graphql("mutedAccountsQuery", {
         requireAuth: true,
-        variables: { count: options.count ?? 20, ...(options.cursor ? { cursor: options.cursor } : {}) },
+        variables: {
+          count: options.count ?? 20,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        },
       });
       return parseUserTimeline(raw);
     },
@@ -152,8 +158,7 @@ export interface NewsNamespace {
 
 export function createNewsNamespace(core: ClientCore): NewsNamespace {
   return {
-    feed: (restId, limit = 20) =>
-      core.graphql("ExploreNewsFeed", { variables: { restId, limit } }),
+    feed: (restId, limit = 20) => core.graphql("ExploreNewsFeed", { variables: { restId, limit } }),
     storyTopics: (restId, limit = 20) =>
       core.graphql("StoryTopicStories", { variables: { restId, limit } }),
   };
@@ -199,7 +204,11 @@ export interface ElectionsNamespace {
   hub(): Promise<unknown>;
   liveResults(
     electionId: string,
-    options?: { readonly cursor?: string; readonly limit?: number; readonly updatedSinceMs?: number },
+    options?: {
+      readonly cursor?: string;
+      readonly limit?: number;
+      readonly updatedSinceMs?: number;
+    },
   ): Promise<unknown>;
   raceForecast(raceId: string): Promise<unknown>;
   pollAverages(raceId: string, fromDate?: string): Promise<unknown>;
@@ -225,8 +234,7 @@ export function createElectionsNamespace(core: ClientCore): ElectionsNamespace {
             : {}),
         },
       }),
-    raceForecast: (raceId) =>
-      core.graphql("electionRaceForecastQuery", { variables: { raceId } }),
+    raceForecast: (raceId) => core.graphql("electionRaceForecastQuery", { variables: { raceId } }),
     pollAverages: (raceId, fromDate) =>
       core.graphql("electionPollAveragesQuery", {
         variables: { raceId, ...(fromDate ? { fromDate } : {}) },

@@ -824,10 +824,11 @@ export class TwitterClient implements AsyncDisposable {
       });
 
       const endpointOverride = options.graphqlEndpoint ?? this.options.graphqlEndpoint;
-      const baseEndpoint = (endpointOverride ?? index.raw.graphql.endpoint ?? `${DEFAULT_API_ORIGIN}/graphql`).replace(
-        /\/+$/,
-        "",
-      );
+      const baseEndpoint = (
+        endpointOverride ??
+        index.raw.graphql.endpoint ??
+        `${DEFAULT_API_ORIGIN}/graphql`
+      ).replace(/\/+$/, "");
       const baseUrl =
         endpointOverride || !op.url
           ? op.id
@@ -924,9 +925,9 @@ export class TwitterClient implements AsyncDisposable {
       );
       const hasData = Boolean(
         resp.json &&
-          typeof resp.json === "object" &&
-          (resp.json as { readonly data?: unknown }).data !== undefined &&
-          (resp.json as { readonly data?: unknown }).data !== null,
+        typeof resp.json === "object" &&
+        (resp.json as { readonly data?: unknown }).data !== undefined &&
+        (resp.json as { readonly data?: unknown }).data !== null,
       );
 
       if (resp.status === 429) {
@@ -959,7 +960,11 @@ export class TwitterClient implements AsyncDisposable {
           rateLimit,
         });
         await this.maybeNotifyBounce(err, headers, options.deferBounceCheck);
-        if (allowPasswordRetry && err.needsPasswordVerification && this.options.onPasswordRequired) {
+        if (
+          allowPasswordRetry &&
+          err.needsPasswordVerification &&
+          this.options.onPasswordRequired
+        ) {
           const password = await this.options.onPasswordRequired({ url: resp.url, error: err });
           if (typeof password === "string" && password.length > 0) {
             await this.account.elevate(password);
@@ -1004,7 +1009,11 @@ export class TwitterClient implements AsyncDisposable {
       headers["x-web-auth-multi-user-id"] = this.multiUserId;
       delete headers["x-act-as-user-id"];
       delete headers["x-contributor-version"];
-    } else if (this.actAsUserId && !path.includes("/account/multi/") && !headers["x-act-as-user-id"]) {
+    } else if (
+      this.actAsUserId &&
+      !path.includes("/account/multi/") &&
+      !headers["x-act-as-user-id"]
+    ) {
       headers["x-act-as-user-id"] = this.actAsUserId;
       if (!headers["x-contributor-version"]) {
         headers["x-contributor-version"] = "1";
@@ -1036,7 +1045,10 @@ export class TwitterClient implements AsyncDisposable {
 
     const execute = async (rateAttempt: number, allowPasswordRetry: boolean): Promise<unknown> => {
       const elapsed = startTimer();
-      this.logger.debug({ method, path, host, rateAttempt, hasBody: body !== null || Boolean(formFields) }, "rest request");
+      this.logger.debug(
+        { method, path, host, rateAttempt, hasBody: body !== null || Boolean(formFields) },
+        "rest request",
+      );
       const resp = await this.transport.request({
         method,
         url,
@@ -1088,7 +1100,10 @@ export class TwitterClient implements AsyncDisposable {
           body: resp.json ?? resp.text,
           rateLimit,
         });
-        this.logger.warn({ method, path, status: resp.status, error: serializeError(err) }, "rest error");
+        this.logger.warn(
+          { method, path, status: resp.status, error: serializeError(err) },
+          "rest error",
+        );
         await this.maybeNotifyBounce(err, headers, options.deferBounceCheck);
         if (
           allowPasswordRetry &&
@@ -1113,7 +1128,10 @@ export class TwitterClient implements AsyncDisposable {
 
   /** Issue a unary gRPC-Web request (`application/grpc-web+proto` or `+json`). */
   grpcWeb(options: GrpcWebCallOptions): Promise<DecodedGrpcWebResponse> {
-    return callGrpcWeb(this, { ...options, logger: options.logger ?? this.logger.child({ module: "grpc-web" }) });
+    return callGrpcWeb(this, {
+      ...options,
+      logger: options.logger ?? this.logger.child({ module: "grpc-web" }),
+    });
   }
 
   /** Stream newline-delimited JSON using headers signed by `@drktgh/virtual`. */
@@ -1134,7 +1152,10 @@ export class TwitterClient implements AsyncDisposable {
       readonly protocols?: string | readonly string[];
     },
   ): Promise<WebSocket> {
-    return openSignedWebSocket(this.transport, url, { ...options, logger: this.logger.child({ module: "streaming" }) });
+    return openSignedWebSocket(this.transport, url, {
+      ...options,
+      logger: this.logger.child({ module: "streaming" }),
+    });
   }
 
   /** Report active identity, TLS backend (`rustls` vs BoringSSL/JA4), and streaming capabilities. */

@@ -57,14 +57,20 @@ describe("extractFeatureSwitchDefaults", () => {
       const flatPath = join(dir, "flat.json");
       writeFileSync(
         flatPath,
-        JSON.stringify({ bundleUrl: "https://abs.twimg.com/flat.js", flags: { a: { value: true, source: "default" } } }),
+        JSON.stringify({
+          bundleUrl: "https://abs.twimg.com/flat.js",
+          flags: { a: { value: true, source: "default" } },
+        }),
       );
       expect(loadFeatureFlagsFile(flatPath)?.bundleUrl).toBe("https://abs.twimg.com/flat.js");
 
       const nestedPath = join(dir, "nested.json");
       writeFileSync(
         nestedPath,
-        JSON.stringify({ bundle: { url: "https://abs.twimg.com/nested.js" }, flags: { b: { value: false, source: "default" } } }),
+        JSON.stringify({
+          bundle: { url: "https://abs.twimg.com/nested.js" },
+          flags: { b: { value: false, source: "default" } },
+        }),
       );
       expect(loadFeatureFlagsFile(nestedPath)?.bundleUrl).toBe("https://abs.twimg.com/nested.js");
     } finally {
@@ -75,7 +81,9 @@ describe("extractFeatureSwitchDefaults", () => {
   test.skipIf(!existsSync(LIVE_BUNDLES_DIR))(
     "extracts >= 420 defaults including strings and arrays from live startup bundle",
     () => {
-      const startupFile = readdirSync(LIVE_BUNDLES_DIR).find((f) => /^startup-[0-9a-f]+\.js$/i.test(f));
+      const startupFile = readdirSync(LIVE_BUNDLES_DIR).find((f) =>
+        /^startup-[0-9a-f]+\.js$/i.test(f),
+      );
       expect(startupFile).toBeTruthy();
       const src = readFileSync(join(LIVE_BUNDLES_DIR, startupFile ?? ""), "utf8");
       const defs = extractFeatureSwitchDefaults(src);
@@ -242,9 +250,7 @@ describe("extractProviderBindings & resolveProvidedVariables", () => {
         flag: "grok_xweb_analyze_post_enabled",
         defaultValue: false,
       });
-      expect(
-        bindings.__relay_internal__pv__timelineuserbioautotranslationrelayprovider,
-      ).toEqual({
+      expect(bindings.__relay_internal__pv__timelineuserbioautotranslationrelayprovider).toEqual({
         kind: "flag_any",
         flags: [
           "responsive_web_grok_bio_auto_translation_in_followers_enabled",

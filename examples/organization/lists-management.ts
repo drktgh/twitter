@@ -37,7 +37,9 @@ process.stdout.write(
     {
       created: created ? { id: created.id, name: created.name } : null,
       fetched: fetched ? { id: fetched.id, name: fetched.name } : null,
-      updated: updated ? { id: updated.id, name: updated.name, isPrivate: updated.isPrivate } : null,
+      updated: updated
+        ? { id: updated.id, name: updated.name, isPrivate: updated.isPrivate }
+        : null,
       memberCount: members.items.length,
     },
     null,

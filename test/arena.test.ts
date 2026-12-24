@@ -87,9 +87,18 @@ function makeArenaMockCatalog(): XApiCatalog {
       operations: ops.map((name) => ({
         name,
         id: `id_${name}`,
-        kind: name.endsWith("Mutation") || name.startsWith("Create") || name.startsWith("Delete") || name.startsWith("Bookmark") || name === "ListCreate" || name === "ListDelete" || name === "ListMemberAdd" || name === "FavoriteTweet" || name === "UnfavoriteTweet"
-          ? "mutation"
-          : "query",
+        kind:
+          name.endsWith("Mutation") ||
+          name.startsWith("Create") ||
+          name.startsWith("Delete") ||
+          name.startsWith("Bookmark") ||
+          name === "ListCreate" ||
+          name === "ListDelete" ||
+          name === "ListMemberAdd" ||
+          name === "FavoriteTweet" ||
+          name === "UnfavoriteTweet"
+            ? "mutation"
+            : "query",
         url: `https://api.x.com/graphql/id_${name}/${name}`,
         chunk: "assets/test.js",
         metadata: {
@@ -362,7 +371,13 @@ describe("runArena (4 mock free accounts)", () => {
             url: req.url,
             headers: {},
             text: "",
-            json: { data: { create_tweet: { tweet_results: { result: { rest_id: id, legacy: { full_text: "ok" } } } } } },
+            json: {
+              data: {
+                create_tweet: {
+                  tweet_results: { result: { rest_id: id, legacy: { full_text: "ok" } } },
+                },
+              },
+            },
           };
         }
         if (req.url.includes("ListCreate")) {
@@ -405,7 +420,11 @@ describe("runArena (4 mock free accounts)", () => {
         scenarios: ARENA_SCENARIOS.filter((s) => ["S1", "S2", "S3", "S4", "S7"].includes(s.id)),
         accounts: [
           { slot: "A", username: "platfurm_", transport: makeMockTransport("101", "platfurm_") },
-          { slot: "B", username: "wikifigures", transport: makeMockTransport("102", "wikifigures") },
+          {
+            slot: "B",
+            username: "wikifigures",
+            transport: makeMockTransport("102", "wikifigures"),
+          },
           { slot: "C", username: "drktgh", transport: makeMockTransport("103", "drktgh", true) },
           { slot: "D", username: "dorktigaah", transport: makeMockTransport("104", "dorktigaah") },
         ],
@@ -420,10 +439,13 @@ describe("runArena (4 mock free accounts)", () => {
       );
 
       const s2 = report.scenarios.find((s) => s.id === "S2");
-      const paidSteps = s2?.steps.filter((st) => st.status === "skipped_requires_subscription") ?? [];
+      const paidSteps =
+        s2?.steps.filter((st) => st.status === "skipped_requires_subscription") ?? [];
       expect(paidSteps.length).toBeGreaterThanOrEqual(3);
       const failures = report.scenarios.flatMap((sc) =>
-        sc.steps.filter((st) => st.status === "failed").map((st) => `${sc.id}/${st.step}: ${st.error}`),
+        sc.steps
+          .filter((st) => st.status === "failed")
+          .map((st) => `${sc.id}/${st.step}: ${st.error}`),
       );
       expect(failures).toEqual([]);
       expect(report.summary.failed).toBe(0);

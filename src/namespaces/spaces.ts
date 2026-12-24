@@ -16,13 +16,42 @@ function proxseeHeaders(): Record<string, string> {
 export interface JanusVideoRoomClient {
   createSession(): Promise<unknown>;
   attach(sessionId: string | number, plugin?: string): Promise<unknown>;
-  pollEvents(sessionId: string | number, options?: { readonly maxev?: number; readonly timeoutMs?: number }): Promise<unknown>;
-  createRoom(sessionId: string | number, handleId: string | number, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  join(sessionId: string | number, handleId: string | number, ptype: "publisher" | "subscriber", body?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  configure(sessionId: string | number, handleId: string | number, body: Readonly<Record<string, unknown>>, jsep?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  subscribe(sessionId: string | number, handleId: string | number, streams: readonly unknown[]): Promise<unknown>;
-  start(sessionId: string | number, handleId: string | number, jsep: Readonly<Record<string, unknown>>): Promise<unknown>;
-  trickle(sessionId: string | number, handleId: string | number, candidate: Readonly<Record<string, unknown>>): Promise<unknown>;
+  pollEvents(
+    sessionId: string | number,
+    options?: { readonly maxev?: number; readonly timeoutMs?: number },
+  ): Promise<unknown>;
+  createRoom(
+    sessionId: string | number,
+    handleId: string | number,
+    body?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
+  join(
+    sessionId: string | number,
+    handleId: string | number,
+    ptype: "publisher" | "subscriber",
+    body?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
+  configure(
+    sessionId: string | number,
+    handleId: string | number,
+    body: Readonly<Record<string, unknown>>,
+    jsep?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
+  subscribe(
+    sessionId: string | number,
+    handleId: string | number,
+    streams: readonly unknown[],
+  ): Promise<unknown>;
+  start(
+    sessionId: string | number,
+    handleId: string | number,
+    jsep: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
+  trickle(
+    sessionId: string | number,
+    handleId: string | number,
+    candidate: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
   leave(sessionId: string | number, handleId: string | number): Promise<unknown>;
   detach(sessionId: string | number, handleId: string | number): Promise<unknown>;
   destroy(sessionId: string | number): Promise<unknown>;
@@ -175,7 +204,8 @@ export function createSpacesNamespace(core: ClientCore): SpacesNamespace {
       const gql = await core.graphql(["proxseeSpacesLoginQuery", "proxseeLoginQuery"], {
         requireAuth: true,
       });
-      const jwt = getPath(gql, "data", "authenticate_periscope") ?? getPath(gql, "authenticate_periscope");
+      const jwt =
+        getPath(gql, "data", "authenticate_periscope") ?? getPath(gql, "authenticate_periscope");
       const loginResponse = await core.rest("/api/v2/loginTwitterToken", {
         host: options.host ?? PROXSEE_HOST,
         method: "POST",

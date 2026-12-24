@@ -43,7 +43,13 @@ export interface InferredApiCorpus {
 export interface DriftFinding {
   readonly surface: "graphql" | "rest" | "grpcWeb";
   readonly key: string;
-  readonly kind: "added_endpoint" | "added_field" | "removed_field" | "now_optional" | "type_changed" | "new_error_code";
+  readonly kind:
+    | "added_endpoint"
+    | "added_field"
+    | "removed_field"
+    | "now_optional"
+    | "type_changed"
+    | "new_error_code";
   readonly path: string;
   readonly detail: string;
 }
@@ -91,7 +97,10 @@ export function inferSchemaFromValue(value: unknown, depth = 0): InferredSchema 
   if (typeof value === "object") {
     const rec = value as Record<string, unknown>;
     const typename = typeof rec.__typename === "string" ? rec.__typename : undefined;
-    const fields: Record<string, { readonly schema: InferredSchema; readonly presentCount: number }> = {};
+    const fields: Record<
+      string,
+      { readonly schema: InferredSchema; readonly presentCount: number }
+    > = {};
     for (const [k, v] of Object.entries(rec)) {
       fields[k] = {
         schema: inferSchemaFromValue(v, depth + 1),
@@ -112,7 +121,8 @@ function mergeObjects(
   a: Extract<InferredSchema, { kind: "object" }>,
   b: Extract<InferredSchema, { kind: "object" }>,
 ): Extract<InferredSchema, { kind: "object" }> {
-  const fields: Record<string, { readonly schema: InferredSchema; readonly presentCount: number }> = {};
+  const fields: Record<string, { readonly schema: InferredSchema; readonly presentCount: number }> =
+    {};
   const keys = new Set<string>([...Object.keys(a.fields), ...Object.keys(b.fields)]);
   for (const k of keys) {
     const fa = a.fields[k];
@@ -147,7 +157,9 @@ function mergeStringLike(
   const merged = new Set<string>([...valsA, ...valsB]);
   if (merged.size > MAX_ENUM_VALUES) return { kind: "string" };
   const list = [...merged].sort();
-  return list.length >= 2 ? { kind: "literal_union", values: list } : { kind: "string", samples: list };
+  return list.length >= 2
+    ? { kind: "literal_union", values: list }
+    : { kind: "string", samples: list };
 }
 
 function flattenUnion(schema: InferredSchema): readonly InferredSchema[] {
@@ -228,7 +240,10 @@ function finalizeEnums(schema: InferredSchema): InferredSchema {
     case "array":
       return { kind: "array", items: finalizeEnums(schema.items) };
     case "object": {
-      const fields: Record<string, { readonly schema: InferredSchema; readonly presentCount: number }> = {};
+      const fields: Record<
+        string,
+        { readonly schema: InferredSchema; readonly presentCount: number }
+      > = {};
       for (const [k, f] of Object.entries(schema.fields)) {
         fields[k] = { schema: finalizeEnums(f.schema), presentCount: f.presentCount };
       }
@@ -247,15 +262,18 @@ function finalizeEnums(schema: InferredSchema): InferredSchema {
 }
 
 function mergeIntoBucket(
-  bucket: Record<string, {
-    key: string;
-    sampleCount: number;
-    request: InferredSchema | null;
-    response: InferredSchema | null;
-    statuses: Set<number>;
-    errorCodes: Set<number>;
-    scenarios: Set<string>;
-  }>,
+  bucket: Record<
+    string,
+    {
+      key: string;
+      sampleCount: number;
+      request: InferredSchema | null;
+      response: InferredSchema | null;
+      statuses: Set<number>;
+      errorCodes: Set<number>;
+      scenarios: Set<string>;
+    }
+  >,
   ex: RecordedExchange,
 ): void {
   let entry = bucket[ex.key];
@@ -289,9 +307,7 @@ function mergeIntoBucket(
 }
 
 /** Aggregate sanitized Flight Recorder captures into an {@link InferredApiCorpus}. */
-export function inferCorpusFromCaptures(
-  exchanges: readonly RecordedExchange[],
-): InferredApiCorpus {
+export function inferCorpusFromCaptures(exchanges: readonly RecordedExchange[]): InferredApiCorpus {
   type MutableEntry = {
     key: string;
     sampleCount: number;
@@ -339,11 +355,7 @@ export function inferCorpusFromCaptures(
 }
 
 /** Render an {@link InferredSchema} as a strict, `any`-free TypeScript type expression. */
-export function renderInferredType(
-  schema: InferredSchema,
-  maxDepth = 8,
-  depth = 0,
-): string {
+export function renderInferredType(schema: InferredSchema, maxDepth = 8, depth = 0): string {
   if (depth > maxDepth) return "unknown";
   switch (schema.kind) {
     case "null":
@@ -372,7 +384,9 @@ export function renderInferredType(
       return `{ ${props.join("; ")} }`;
     }
     case "union": {
-      const parts = [...new Set(schema.members.map((m) => renderInferredType(m, maxDepth, depth + 1)))];
+      const parts = [
+        ...new Set(schema.members.map((m) => renderInferredType(m, maxDepth, depth + 1))),
+      ];
       return parts.join(" | ") || "unknown";
     }
     default:
@@ -405,7 +419,9 @@ export function generateInferredTypes(options: {
   const renderGqlEntry = (name: string): string => {
     const entry = corpus.graphql[name];
     const catOp = catalog?.graphql.operations.find((o) => o.name === name);
-    let reqType = entry?.request ? renderInferredType(entry.request, maxDepth) : "Readonly<Record<string, unknown>>";
+    let reqType = entry?.request
+      ? renderInferredType(entry.request, maxDepth)
+      : "Readonly<Record<string, unknown>>";
     if (!entry?.request && catOp?.requiredArguments && catOp.requiredArguments.length > 0) {
       const fields = catOp.requiredArguments.map((arg) =>
         arg.isConditionBoolean
@@ -601,7 +617,9 @@ export function formatDriftReport(report: SchemaDriftReport): string {
   } else {
     lines.push("| Surface | Key | Kind | Path | Detail |", "|---|---|---|---|---|");
     for (const f of report.findings) {
-      lines.push(`| \`${f.surface}\` | \`${f.key}\` | \`${f.kind}\` | \`${f.path || "(root)"}\` | ${f.detail} |`);
+      lines.push(
+        `| \`${f.surface}\` | \`${f.key}\` | \`${f.kind}\` | \`${f.path || "(root)"}\` | ${f.detail} |`,
+      );
     }
   }
   return `${lines.join("\n")}\n`;

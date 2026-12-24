@@ -104,8 +104,18 @@ describe("discovery/catalog", () => {
             kind: "mutation",
             url: "https://api.x.com/graphql/fav1/FavoriteTweet",
             chunk: "assets/fav.js",
-            metadata: { forcePost: false, keepalive: false, asLoggedInAccount: false, getSendVariables: false, headers: {} },
-            request: { method: "POST", url: "https://api.x.com/graphql/fav1/FavoriteTweet", headers: [] },
+            metadata: {
+              forcePost: false,
+              keepalive: false,
+              asLoggedInAccount: false,
+              getSendVariables: false,
+              headers: {},
+            },
+            request: {
+              method: "POST",
+              url: "https://api.x.com/graphql/fav1/FavoriteTweet",
+              headers: [],
+            },
           },
         ],
       },
@@ -115,7 +125,11 @@ describe("discovery/catalog", () => {
           url: "https://api.x.com/1.1/friendships/create.json",
           templated: false,
           chunk: "assets/f.js",
-          request: { method: "POST", url: "https://api.x.com/1.1/friendships/create.json", headers: [] },
+          request: {
+            method: "POST",
+            url: "https://api.x.com/1.1/friendships/create.json",
+            headers: [],
+          },
         },
       ],
     });

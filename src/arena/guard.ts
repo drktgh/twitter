@@ -257,9 +257,16 @@ export function wrapGuardedTransport(
     ...(transport.signRequestHeaders
       ? { signRequestHeaders: (req) => transport.signRequestHeaders?.(req) ?? Promise.resolve({}) }
       : {}),
-    ...(transport.stream ? { stream: (req) => transport.stream?.(req) as AsyncIterable<Uint8Array> } : {}),
+    ...(transport.stream
+      ? { stream: (req) => transport.stream?.(req) as AsyncIterable<Uint8Array> }
+      : {}),
     ...(transport.exportStorageState
-      ? { exportStorageState: () => transport.exportStorageState?.() as ReturnType<NonNullable<TwitterTransport["exportStorageState"]>> }
+      ? {
+          exportStorageState: () =>
+            transport.exportStorageState?.() as ReturnType<
+              NonNullable<TwitterTransport["exportStorageState"]>
+            >,
+        }
       : {}),
     ...(transport.close ? { close: () => transport.close?.() ?? Promise.resolve() } : {}),
   };

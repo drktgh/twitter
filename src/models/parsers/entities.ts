@@ -51,7 +51,9 @@ export function parseUser(raw: unknown): User | null {
   if (!id || !username) return null;
 
   const avatarUrl =
-    str(avatar.image_url) ?? str(legacy.profile_image_url_https) ?? str(node.profile_image_url_https);
+    str(avatar.image_url) ??
+    str(legacy.profile_image_url_https) ??
+    str(node.profile_image_url_https);
   const verifiedType = str(verification.verified_type) ?? str(legacy.verified_type);
   const isBlueVerified = bool(node.is_blue_verified) || bool(verification.is_blue_verified);
   const verified =
@@ -117,11 +119,15 @@ function parseMedia(node: Rec, legacy: Rec): TweetMedia[] {
     const m = asRec(item);
     if (!m) continue;
     const id = str(m.id_str) ?? str(m.media_key) ?? str(m.media_id) ?? "";
-    const url = str(m.media_url_https) ?? str(m.media_url) ?? str(path(m, "media_info", "original_img_url")) ?? "";
+    const url =
+      str(m.media_url_https) ??
+      str(m.media_url) ??
+      str(path(m, "media_info", "original_img_url")) ??
+      "";
     const grokPostId =
       str(m.grok_post_id) ??
-      (id ? grokById.get(id) ?? null : null) ??
-      (str(m.media_key) ? grokById.get(str(m.media_key) ?? "") ?? null : null);
+      (id ? (grokById.get(id) ?? null) : null) ??
+      (str(m.media_key) ? (grokById.get(str(m.media_key) ?? "") ?? null) : null);
     if (!url && !grokPostId) continue;
 
     const rawType = str(m.type);
@@ -282,7 +288,11 @@ export function parseCard(raw: unknown): TweetCard | null {
   let description = str(bindings.get("description"));
   let url = str(bindings.get("card_url")) ?? str(legacy.url);
   let domain = str(bindings.get("domain")) ?? str(bindings.get("vanity_url"));
-  const imgObj = asRec(bindings.get("photo_image_full_size_large") ?? bindings.get("thumbnail_image_large") ?? bindings.get("thumbnail_image"));
+  const imgObj = asRec(
+    bindings.get("photo_image_full_size_large") ??
+      bindings.get("thumbnail_image_large") ??
+      bindings.get("thumbnail_image"),
+  );
   let imageUrl = str(imgObj?.url) ?? str(bindings.get("photo_image_full_size_large"));
 
   const unifiedRaw = str(bindings.get("unified_card"));
@@ -367,8 +377,9 @@ function parseEditControl(node: Rec): TweetEditControl | null {
   const raw = asRec(node.edit_control);
   if (!raw) return null;
   const inner = asRec(raw.edit_control_initial) ?? raw;
-  const ids = asArr(inner.edit_tweet_ids)
-    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  const ids = asArr(inner.edit_tweet_ids).filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
   return {
     editTweetIds: ids,
     editsRemaining: num(inner.edits_remaining) ?? 0,
@@ -402,9 +413,7 @@ function parseTombstone(node: Rec): TweetTombstone | null {
   };
 }
 
-function parseEntities(
-  sources: readonly (Rec | null)[],
-): {
+function parseEntities(sources: readonly (Rec | null)[]): {
   readonly urls: readonly TweetUrlEntity[];
   readonly hashtags: readonly string[];
   readonly mentions: readonly TweetMentionEntity[];
@@ -492,7 +501,9 @@ export function parseTweet(raw: unknown, options: ParseTweetOptions = {}): Tweet
       const interstitial = asRec(target.tweetInterstitial) ?? asRec(target.softInterventionPivot);
       if (interstitial) {
         visibility = {
-          text: str(path(interstitial, "text", "text")) ?? str(path(interstitial, "description", "text")),
+          text:
+            str(path(interstitial, "text", "text")) ??
+            str(path(interstitial, "description", "text")),
           reason: str(interstitial.reason) ?? str(interstitial.displayType),
           raw: interstitial,
         };

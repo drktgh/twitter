@@ -11,7 +11,13 @@ function makeOp(name: string, kind: "query" | "mutation"): DiscoveredGraphQLOper
     kind,
     url: `https://api.x.com/graphql/id_${name}/${name}`,
     chunk: "assets/ext.js",
-    metadata: { forcePost: false, keepalive: false, asLoggedInAccount: false, getSendVariables: false, headers: {} },
+    metadata: {
+      forcePost: false,
+      keepalive: false,
+      asLoggedInAccount: false,
+      getSendVariables: false,
+      headers: {},
+    },
     request: { method, url: `https://api.x.com/graphql/id_${name}/${name}`, headers: [] },
   };
 }
@@ -147,14 +153,24 @@ describe("Milestone 4 extended namespaces", () => {
       origin: "https://x.com",
       build: "m4",
       entry: null,
-      graphql: { endpoint: "https://api.x.com/graphql", operations: OPS.map(([n, k]) => makeOp(n, k)) },
+      graphql: {
+        endpoint: "https://api.x.com/graphql",
+        operations: OPS.map(([n, k]) => makeOp(n, k)),
+      },
       rest: [],
     };
     const transport: TwitterTransport = {
       isAuthenticated: true,
       async request(req): Promise<TransportResponse> {
         calls.push(req);
-        return { ok: true, status: 200, url: req.url, headers: {}, text: '{"data":{}}', json: { data: {} } };
+        return {
+          ok: true,
+          status: 200,
+          url: req.url,
+          headers: {},
+          text: '{"data":{}}',
+          json: { data: {} },
+        };
       },
     };
     const client = createTwitterClient({ catalog, transport });
@@ -221,7 +237,12 @@ describe("Milestone 4 extended namespaces", () => {
     await client.elections.liveEventTimeline("ev1");
     await client.immersive.timeline({ pageName: "videos" });
 
-    expect(calls.some((c) => c.url.includes("/2/grok/attachment.json") && c.headers?.["x-xai-request-id"] === "xai-1")).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.url.includes("/2/grok/attachment.json") && c.headers?.["x-xai-request-id"] === "xai-1",
+      ),
+    ).toBe(true);
     expect(calls.some((c) => c.url.includes("/1.1/dm/new2.json"))).toBe(true);
     expect(calls.some((c) => c.url.includes("communityJoinButtonJoinMutation"))).toBe(true);
     expect(calls.some((c) => c.url.includes("articleComposerPublishMutation"))).toBe(true);

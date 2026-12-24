@@ -69,7 +69,10 @@ describe("tweets wire fixes & AST requiredArguments / call-site metadata", () =>
 
     await client.tweets.detail("12345");
     const detailUrl = new URL(requests[0]?.url ?? "");
-    const detailVars = JSON.parse(detailUrl.searchParams.get("variables") ?? "{}") as Record<string, unknown>;
+    const detailVars = JSON.parse(detailUrl.searchParams.get("variables") ?? "{}") as Record<
+      string,
+      unknown
+    >;
     expect(detailVars.focalTweetId).toBe("12345");
     expect(detailVars.withFocalTweet).toBe(true);
     expect(detailVars.withRuxInjections).toBe(false);
@@ -77,11 +80,16 @@ describe("tweets wire fixes & AST requiredArguments / call-site metadata", () =>
 
     await client.tweets.get("12345");
     const getUrl = new URL(requests[1]?.url ?? "");
-    const getVars = JSON.parse(getUrl.searchParams.get("variables") ?? "{}") as Record<string, unknown>;
+    const getVars = JSON.parse(getUrl.searchParams.get("variables") ?? "{}") as Record<
+      string,
+      unknown
+    >;
     expect(getVars.withFocalTweet).toBe(false);
 
     await client.tweets.create("hello");
-    const createBody = JSON.parse(String(requests[2]?.body ?? "{}")) as { variables: Record<string, unknown> };
+    const createBody = JSON.parse(String(requests[2]?.body ?? "{}")) as {
+      variables: Record<string, unknown>;
+    };
     expect(createBody.variables.isEdit).toBe(false);
   });
 
@@ -233,10 +241,7 @@ describe("native protocols: gRPC-Web, Web Session Bind, Proxsee/Janus & X Money"
     };
     const client = new TwitterClient({
       transport,
-      catalog: makeCatalog([
-        "proxseeSpacesLoginQuery",
-        "paymentsSessionRefreshAuthTokenMutation",
-      ]),
+      catalog: makeCatalog(["proxseeSpacesLoginQuery", "paymentsSessionRefreshAuthTokenMutation"]),
     });
 
     const login = await client.spaces.proxseeLogin();

@@ -19,10 +19,7 @@ export {
   type NetworkLogSnapshot,
   type SnapshotGrepHit,
 } from "./snapshot.ts";
-export {
-  extractModuleSpecifiersFromAst,
-  rewriteDefaultExportToGlobal,
-} from "./ast.ts";
+export { extractModuleSpecifiersFromAst, rewriteDefaultExportToGlobal } from "./ast.ts";
 export {
   loadRuntimeDiscoveryCache,
   saveRuntimeDiscoveryCache,

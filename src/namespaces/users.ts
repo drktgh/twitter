@@ -8,7 +8,10 @@ export interface UsersNamespace {
   viewer(): Promise<User | null>;
   getByUsername(
     username: string,
-    options?: { readonly withIdentity?: boolean; readonly providers?: Readonly<Record<string, unknown>> },
+    options?: {
+      readonly withIdentity?: boolean;
+      readonly providers?: Readonly<Record<string, unknown>>;
+    },
   ): Promise<User | null>;
   getById(
     userId: string,
@@ -222,7 +225,8 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         variables: { userIds: [...userIds] },
         providers: options?.providers,
       });
-      const list = getPath(raw, "data", "users") ?? getPath(raw, "data", "user_results_by_rest_ids");
+      const list =
+        getPath(raw, "data", "users") ?? getPath(raw, "data", "user_results_by_rest_ids");
       if (!Array.isArray(list)) return [];
       const out: User[] = [];
       for (const entry of list) {

@@ -617,7 +617,10 @@ function walkAst(node: unknown, visit: (n: AstNode) => void): void {
  * `AccessDeniedByBouncer: 326` and `PasswordVerificationRequired: 410`.
  */
 export function extractErrorCodesFromSource(source: string): Record<string, number> {
-  if (!source.includes("AccessDeniedByBouncer") || !source.includes("PasswordVerificationRequired")) {
+  if (
+    !source.includes("AccessDeniedByBouncer") ||
+    !source.includes("PasswordVerificationRequired")
+  ) {
     return {};
   }
   let program: unknown;

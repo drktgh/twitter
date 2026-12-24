@@ -106,7 +106,13 @@ function createRecordingClient() {
       if (req.url.includes("cards/create.json")) {
         json = { card_uri: "card://poll_123" };
       } else if (req.url.includes("CreateTweet")) {
-        json = { data: { create_tweet: { tweet_results: { result: { rest_id: "pt1", legacy: { full_text: "poll" } } } } } };
+        json = {
+          data: {
+            create_tweet: {
+              tweet_results: { result: { rest_id: "pt1", legacy: { full_text: "poll" } } },
+            },
+          },
+        };
       } else if (req.url.includes("UsersByRestIds")) {
         json = {
           data: {
@@ -132,7 +138,9 @@ describe("Milestone 3 namespace depth", () => {
   test("tweets: polls, pin, highlight, hideReply, editHistory, conversationControl, quotes, leave, appeal, gifs", async () => {
     const { client, calls } = createRecordingClient();
 
-    await client.tweets.create("Best runtime?", { poll: { choices: ["Bun", "Node", "Deno"], durationMinutes: 60 } });
+    await client.tweets.create("Best runtime?", {
+      poll: { choices: ["Bun", "Node", "Deno"], durationMinutes: 60 },
+    });
     expect(calls[0]?.url).toBe("https://caps.x.com/v2/cards/create.json");
     const createBody = typeof calls[1]?.body === "string" ? JSON.parse(calls[1].body) : {};
     expect(createBody.variables.card_uri).toBe("card://poll_123");

@@ -165,4 +165,3 @@ export async function readAdaptiveBootState(
     return null;
   }
 }
-

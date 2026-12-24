@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
 import { createTwitterClient } from "../src/client.ts";
-import { loadCatalogFile, parseRestEndpoints, type XApiCatalog } from "../src/discovery/catalog/index.ts";
+import {
+  loadCatalogFile,
+  parseRestEndpoints,
+  type XApiCatalog,
+} from "../src/discovery/catalog/index.ts";
 import { generateCatalogTypes, generateCatalogTypesToFile } from "../src/discovery/codegen.ts";
 import { resolveClientIdentity } from "../src/runtime/identities.ts";
 
@@ -86,8 +90,18 @@ describe("Milestone 6 multi-method crawler, identities & codegen", () => {
             kind: "query",
             url: "https://api.x.com/graphql/abc/UserByScreenName",
             chunk: "assets/u.js",
-            metadata: { forcePost: false, keepalive: false, asLoggedInAccount: false, getSendVariables: false, headers: {} },
-            request: { method: "GET", url: "https://api.x.com/graphql/abc/UserByScreenName", headers: [] },
+            metadata: {
+              forcePost: false,
+              keepalive: false,
+              asLoggedInAccount: false,
+              getSendVariables: false,
+              headers: {},
+            },
+            request: {
+              method: "GET",
+              url: "https://api.x.com/graphql/abc/UserByScreenName",
+              headers: [],
+            },
             variables: ["screenName"],
             response: {
               type: "Query",
@@ -114,7 +128,11 @@ describe("Milestone 6 multi-method crawler, identities & codegen", () => {
           url: "https://api.x.com/1.1/account/backup_code.json",
           templated: false,
           chunk: "assets/a.js",
-          request: { method: "GET", url: "https://api.x.com/1.1/account/backup_code.json", headers: [] },
+          request: {
+            method: "GET",
+            url: "https://api.x.com/1.1/account/backup_code.json",
+            headers: [],
+          },
           response: {
             type: "object",
             fields: {

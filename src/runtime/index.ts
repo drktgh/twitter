@@ -62,9 +62,5 @@ export {
   parseNdjsonStream,
   parseSseStream,
 } from "./streaming.ts";
-export {
-  VirtualTwitterTransport,
-  bytesToBase64,
-  mergeHeaders,
-} from "./transport.ts";
+export { VirtualTwitterTransport, bytesToBase64, mergeHeaders } from "./transport.ts";
 export { createTxIdGenerator, discoverTxIdModuleUrl, type TxIdGenerator } from "./tx-id.ts";

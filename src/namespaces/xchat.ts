@@ -70,14 +70,23 @@ export interface XChatNamespace {
   generateWsToken(): Promise<unknown>;
   initialPage(variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
   inbox(variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  conversation(conversationId: string, variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  messageEvents(conversationId: string, variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  conversation(
+    conversationId: string,
+    variables?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
+  messageEvents(
+    conversationId: string,
+    variables?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
   messageEventsBySequence(
     conversationId: string,
     variables?: Readonly<Record<string, unknown>>,
   ): Promise<unknown>;
   messageRequests(variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  pinnedMessages(conversationId: string, variables?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  pinnedMessages(
+    conversationId: string,
+    variables?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown>;
   sendMessage(variables: Readonly<Record<string, unknown>>): Promise<unknown>;
   sendMessageEvent(variables: Readonly<Record<string, unknown>>): Promise<unknown>;
   deleteMessage(variables: Readonly<Record<string, unknown>>): Promise<unknown>;
@@ -161,7 +170,10 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
       }
       const resp = await fetch(target);
       if (!resp.ok) {
-        throw new TwitterError(`Failed to fetch Juicebox WASM: HTTP ${resp.status}`, "XCHAT_WASM_FETCH_ERROR");
+        throw new TwitterError(
+          `Failed to fetch Juicebox WASM: HTTP ${resp.status}`,
+          "XCHAT_WASM_FETCH_ERROR",
+        );
       }
       return new Uint8Array(await resp.arrayBuffer());
     },
@@ -325,10 +337,13 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
         requireAuth: true,
       }),
     inviteHandoff: (inviteId) =>
-      core.graphql(["xChatInvitePreviewQuery", "chatInviteHandoffQuery", "GetXChatInvitePreviewQuery"], {
-        requireAuth: true,
-        variables: { inviteId },
-      }),
+      core.graphql(
+        ["xChatInvitePreviewQuery", "chatInviteHandoffQuery", "GetXChatInvitePreviewQuery"],
+        {
+          requireAuth: true,
+          variables: { inviteId },
+        },
+      ),
     reportMessageList: (conversationId) =>
       core.graphql("dmReportMessageListSlotQuery", {
         requireAuth: true,
@@ -339,7 +354,8 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
         requireAuth: true,
         variables: { screenName: screenName.replace(/^@/, "") },
       }),
-    unreadGrokBots: () => core.graphql("xchatUnreadCountShowAllGrokBotsQuery", { requireAuth: true }),
+    unreadGrokBots: () =>
+      core.graphql("xchatUnreadCountShowAllGrokBotsQuery", { requireAuth: true }),
 
     async encryptEnvelope(sharedKey, plaintext, metadata = {}) {
       const enc = new TextEncoder();
@@ -352,7 +368,11 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
         fields.push({ fieldNumber: 3, wireType: 2, value: enc.encode(metadata.senderId) });
       }
       if (metadata.timestampMs !== undefined) {
-        fields.push({ fieldNumber: 4, wireType: 0, value: BigInt(Math.trunc(metadata.timestampMs)) });
+        fields.push({
+          fieldNumber: 4,
+          wireType: 0,
+          value: BigInt(Math.trunc(metadata.timestampMs)),
+        });
       }
       return encodeProtoFields(fields);
     },
@@ -373,7 +393,10 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
       }
 
       if (!iv || !ciphertext) {
-        throw new TwitterError("Invalid XChat envelope: missing IV or ciphertext", "XCHAT_ENVELOPE_ERROR");
+        throw new TwitterError(
+          "Invalid XChat envelope: missing IV or ciphertext",
+          "XCHAT_ENVELOPE_ERROR",
+        );
       }
       const plaintextBytes = await decryptAesGcm(sharedKey, iv, ciphertext);
       return { plaintext: dec.decode(plaintextBytes), senderId, timestampMs };

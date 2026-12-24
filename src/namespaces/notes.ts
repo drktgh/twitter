@@ -55,8 +55,7 @@ export function createNotesNamespace(core: ClientCore): NotesNamespace {
         requireAuth: true,
         variables: { noteId, feedback },
       }),
-    mediaHistory: (tweetId) =>
-      core.graphql("MediaHistoryPageQuery", { variables: { tweetId } }),
+    mediaHistory: (tweetId) => core.graphql("MediaHistoryPageQuery", { variables: { tweetId } }),
     mediaHistoryMostLiked: (tweetId, options = {}) =>
       core.graphql("mediaHistoryMostLikedMatchesNextPageQuery", {
         variables: {

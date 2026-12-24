@@ -11,13 +11,15 @@ describe("pagination helpers", () => {
     };
 
     const collected = await collectPages(
-      async (cursor) => pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
+      async (cursor) =>
+        pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
     );
     expect(collected.map((x) => x.id)).toEqual(["1", "2", "3", "4"]);
 
     const limited: Array<TimelinePage<{ readonly id: string }>> = [];
     for await (const p of paginate(
-      async (cursor) => pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
+      async (cursor) =>
+        pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
       { maxPages: 2 },
     )) {
       limited.push(p);
@@ -25,7 +27,8 @@ describe("pagination helpers", () => {
     expect(limited.length).toBe(2);
 
     const capped = await collectPages(
-      async (cursor) => pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
+      async (cursor) =>
+        pages[cursor ?? "start"] ?? { items: [], cursorTop: null, cursorBottom: null, raw: null },
       { maxItems: 3 },
     );
     expect(capped.map((x) => x.id)).toEqual(["1", "2", "3"]);

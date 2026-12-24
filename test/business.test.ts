@@ -11,7 +11,13 @@ function makeOp(name: string, kind: "query" | "mutation"): DiscoveredGraphQLOper
     kind,
     url: `https://api.x.com/graphql/id_${name}/${name}`,
     chunk: "assets/biz.js",
-    metadata: { forcePost: false, keepalive: false, asLoggedInAccount: false, getSendVariables: false, headers: {} },
+    metadata: {
+      forcePost: false,
+      keepalive: false,
+      asLoggedInAccount: false,
+      getSendVariables: false,
+      headers: {},
+    },
     request: { method, url: `https://api.x.com/graphql/id_${name}/${name}`, headers: [] },
   };
 }
@@ -78,14 +84,24 @@ describe("Milestone 5 xchat, money, handles, studio, insights & business surface
       origin: "https://x.com",
       build: "m5",
       entry: null,
-      graphql: { endpoint: "https://api.x.com/graphql", operations: OPS.map(([n, k]) => makeOp(n, k)) },
+      graphql: {
+        endpoint: "https://api.x.com/graphql",
+        operations: OPS.map(([n, k]) => makeOp(n, k)),
+      },
       rest: [],
     };
     const transport: TwitterTransport = {
       isAuthenticated: true,
       async request(req): Promise<TransportResponse> {
         calls.push(req);
-        return { ok: true, status: 200, url: req.url, headers: {}, text: '{"data":{}}', json: { data: {} } };
+        return {
+          ok: true,
+          status: 200,
+          url: req.url,
+          headers: {},
+          text: '{"data":{}}',
+          json: { data: {} },
+        };
       },
     };
     const client = createTwitterClient({ catalog, transport });
@@ -116,7 +132,11 @@ describe("Milestone 5 xchat, money, handles, studio, insights & business surface
 
     await client.insights.overview();
     await client.insights.createInput({ title: "AI", advancedQuery: "AI lang:en" });
-    await client.insights.toggleAlert({ id: "i1", advancedQuery: "AI", notificationsEnabled: true });
+    await client.insights.toggleAlert({
+      id: "i1",
+      advancedQuery: "AI",
+      notificationsEnabled: true,
+    });
 
     await client.subscriptions.paywall("u1");
     await client.subscriptions.subscribers("tigerman");
@@ -152,6 +172,8 @@ describe("Milestone 5 xchat, money, handles, studio, insights & business surface
     expect(calls.some((c) => c.url.includes("/1.1/promoted_content/log.json"))).toBe(true);
     expect(calls.some((c) => c.url.includes("/clients/permissionsState"))).toBe(true);
     expect(calls.some((c) => c.url.includes("GroupsDelegateQuery"))).toBe(true);
-    expect(calls.some((c) => c.url.includes("professionalProfileModalSwitchToPersonalMutation"))).toBe(true);
+    expect(
+      calls.some((c) => c.url.includes("professionalProfileModalSwitchToPersonalMutation")),
+    ).toBe(true);
   });
 });

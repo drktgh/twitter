@@ -196,7 +196,9 @@ function formatPrettyLine(record: Record<string, unknown>): string {
   if (typeof ns === "string") scopeParts.push(`ns:${ns}`);
   const scope = scopeParts.length > 0 ? ` [${scopeParts.join(" ")}]` : "";
   const time = typeof ts === "string" ? ts.slice(11, 23) : "";
-  const lvl = String(level ?? "info").toUpperCase().padEnd(5);
+  const lvl = String(level ?? "info")
+    .toUpperCase()
+    .padEnd(5);
   const restKeys = Object.keys(rest);
   const tail = restKeys.length > 0 ? ` ${JSON.stringify(rest)}` : "";
   return `${time} ${lvl}${scope} ${String(msg ?? "")}${tail}`;

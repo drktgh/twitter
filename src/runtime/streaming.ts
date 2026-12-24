@@ -240,14 +240,20 @@ export async function openSignedWebSocket(
   const wsOptions: { headers: Record<string, string>; protocols?: string[] } = {
     headers,
     ...(options.protocols
-      ? { protocols: Array.isArray(options.protocols) ? [...options.protocols] : [options.protocols] }
+      ? {
+          protocols: Array.isArray(options.protocols)
+            ? [...options.protocols]
+            : [options.protocols],
+        }
       : {}),
   };
   const log = options.logger ?? noopLogger;
   log.debug({ url, hasProtocols: Boolean(options.protocols) }, "websocket opening");
   const ws = new WebSocket(url, wsOptions as unknown as string[]);
   ws.addEventListener("open", () => log.debug({ url }, "websocket open"));
-  ws.addEventListener("close", (ev) => log.debug({ url, code: ev.code, reason: ev.reason }, "websocket closed"));
+  ws.addEventListener("close", (ev) =>
+    log.debug({ url, code: ev.code, reason: ev.reason }, "websocket closed"),
+  );
   ws.addEventListener("error", () => log.warn({ url }, "websocket error"));
   return ws;
 }

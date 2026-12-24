@@ -106,11 +106,7 @@ export interface AuthChallenge {
   readonly preludeSdkKey?: string | null;
 }
 
-export type AuthChallengeResponse =
-  | string
-  | Readonly<Record<string, string>>
-  | null
-  | undefined;
+export type AuthChallengeResponse = string | Readonly<Record<string, string>> | null | undefined;
 
 export type AuthChallengeHandler = (
   challenge: AuthChallenge,
@@ -168,8 +164,11 @@ export type GraphQLOpVariables<K extends keyof TwitterGraphQLRegistry> =
 export type GraphQLOpResponse<K extends keyof TwitterGraphQLRegistry> =
   TwitterGraphQLRegistry[K] extends { readonly response: infer R } ? R : unknown;
 
-export type RestPathResponse<P extends keyof TwitterRestRegistry> =
-  TwitterRestRegistry[P] extends { readonly response: infer R } ? R : unknown;
+export type RestPathResponse<P extends keyof TwitterRestRegistry> = TwitterRestRegistry[P] extends {
+  readonly response: infer R;
+}
+  ? R
+  : unknown;
 
 /** Options passed to `client.graphql(operationName, options)`. */
 export interface GraphQLCallOptions {

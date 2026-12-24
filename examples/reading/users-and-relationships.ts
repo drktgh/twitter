@@ -46,7 +46,9 @@ process.stdout.write(
   `${JSON.stringify(
     {
       me: me?.username,
-      profile: profile ? { id: profile.id, username: profile.username, followers: profile.stats.followers } : null,
+      profile: profile
+        ? { id: profile.id, username: profile.username, followers: profile.stats.followers }
+        : null,
       byId: byId?.username,
       timelines: {
         tweets: tweets.items.length,

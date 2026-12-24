@@ -65,7 +65,10 @@ export class CatalogIndex {
         if (!file.endsWith(".js")) continue;
         const full = join(assetsDir, file);
         const src = readFileSync(full, "utf8");
-        if (isRelevantProviderChunk(src) || (src.includes("Shared chunk ") && src.includes("was not registered"))) {
+        if (
+          isRelevantProviderChunk(src) ||
+          (src.includes("Shared chunk ") && src.includes("was not registered"))
+        ) {
           relevant.set(`assets/${file}`, src);
         }
       }

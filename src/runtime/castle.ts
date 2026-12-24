@@ -138,7 +138,9 @@ function extractBinaryLengthPrefixedError(bytes: Uint8Array): string | null {
     const start = lenIdx + 1;
     const end = start + msgLen;
     if (end > bytes.length) continue;
-    const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(start, end)).trim();
+    const decoded = new TextDecoder("utf-8", { fatal: false })
+      .decode(bytes.subarray(start, end))
+      .trim();
     if (decoded.length >= 4 && /[A-Za-z]/.test(decoded)) {
       return decoded;
     }
@@ -648,9 +650,12 @@ function toFullJetfuelUrl(action: string): string {
 
 function defaultChallengeField(kind: AuthChallengeKind, fields: readonly string[]): string {
   if (kind === "identifier" && fields.includes("text")) return "text";
-  if (kind === "arkose") return fields.includes("arkose_token") ? "arkose_token" : "challenge_response";
-  if (kind === "prelude") return fields.includes("prelude_dispatch_id") ? "prelude_dispatch_id" : "text";
-  if (kind === "passkey") return fields.includes("passkey_session_token") ? "passkey_session_token" : "text";
+  if (kind === "arkose")
+    return fields.includes("arkose_token") ? "arkose_token" : "challenge_response";
+  if (kind === "prelude")
+    return fields.includes("prelude_dispatch_id") ? "prelude_dispatch_id" : "text";
+  if (kind === "passkey")
+    return fields.includes("passkey_session_token") ? "passkey_session_token" : "text";
   if (fields.includes("challenge_response")) return "challenge_response";
   if (fields.includes("verification_code")) return "verification_code";
   if (fields.includes("code")) return "code";
@@ -688,8 +693,8 @@ export async function loginWithCastleJetfuel(input: {
 
   const usedCachedCastle = Boolean(
     input.cachedDiscovery?.castleSdkUrl &&
-      input.cachedDiscovery?.castlePublicKey &&
-      input.cachedDiscovery?.bearerToken,
+    input.cachedDiscovery?.castlePublicKey &&
+    input.cachedDiscovery?.bearerToken,
   );
 
   const tCastleDiscover = performance.now();
@@ -703,7 +708,10 @@ export async function loginWithCastleJetfuel(input: {
     if (needsGuestIdWarmup && !guestToken) {
       const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
       const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
+      const guestRes = await session.eval<{
+        readonly status: number;
+        readonly guest_token?: string;
+      }>(
         `async (url, auth, txId, lang) => {
           const [, resp] = await Promise.all([
             fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null),
@@ -765,7 +773,11 @@ export async function loginWithCastleJetfuel(input: {
     discovery = resolved;
   }
 
-  logTiming("castle.discover+warmup", tCastleDiscover, `cached=${usedCachedCastle} warmup=${needsGuestIdWarmup}`);
+  logTiming(
+    "castle.discover+warmup",
+    tCastleDiscover,
+    `cached=${usedCachedCastle} warmup=${needsGuestIdWarmup}`,
+  );
   const tSdk = performance.now();
   let sdk: JsHandle;
   if (usedCachedCastle) {
@@ -866,7 +878,10 @@ export async function loginWithCastleJetfuel(input: {
     );
   }
 
-  const baseHeaders = async (url: string, method: "GET" | "POST"): Promise<Record<string, string>> => {
+  const baseHeaders = async (
+    url: string,
+    method: "GET" | "POST",
+  ): Promise<Record<string, string>> => {
     const txId = await tx.generateForUrl(url, method);
     return {
       accept: "*/*",
@@ -887,7 +902,12 @@ export async function loginWithCastleJetfuel(input: {
 
   const tLanding = performance.now();
   const landingUrl = "https://jf.x.com/onboarding/web?mode=login";
-  const landing = await fetchJetfuel(session, landingUrl, "GET", await baseHeaders(landingUrl, "GET"));
+  const landing = await fetchJetfuel(
+    session,
+    landingUrl,
+    "GET",
+    await baseHeaders(landingUrl, "GET"),
+  );
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
   // Real wall-clock pause before begin_login, then sync virtual clock to wall clock so drift stays ~0ms.
@@ -1073,7 +1093,11 @@ export async function loginWithCastleJetfuel(input: {
   // without masking failed password/challenge responses.
   const postLoginCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const hasAuthCookie = postLoginCookies.some((c) => c.name === "auth_token" && Boolean(c.value));
-  if (!pendingChallenge && !lastStep.error && (hasAuthCookie || lastStep.challengeKind === "done")) {
+  if (
+    !pendingChallenge &&
+    !lastStep.error &&
+    (hasAuthCookie || lastStep.challengeKind === "done")
+  ) {
     const homeTx = await tx.generateForUrl("https://x.com/home", "GET");
     await session.eval(
       `async (txId) => {

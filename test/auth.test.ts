@@ -50,13 +50,15 @@ describe("Jetfuel binary decoder", () => {
     expect(otp.challengeKind).toBe("email_otp");
 
     const arkose = decodeJetfuelResponse(
-      encodeBinary(["/onboarding/web/actions/arkose_challenge", "Complete verification", "arkose_token"]),
+      encodeBinary([
+        "/onboarding/web/actions/arkose_challenge",
+        "Complete verification",
+        "arkose_token",
+      ]),
     );
     expect(arkose.challengeKind).toBe("arkose");
 
-    const err = decodeJetfuelResponse(
-      encodeBinary(["/onboarding/web/errors?Wrong password"]),
-    );
+    const err = decodeJetfuelResponse(encodeBinary(["/onboarding/web/errors?Wrong password"]));
     expect(err.challengeKind).toBe("error");
     expect(err.error).toBe("Wrong password");
   });
@@ -82,12 +84,16 @@ describe("Jetfuel binary decoder", () => {
 
     const fakeAccount = decodeJetfuelResponse(
       concat(
-        lp("page"), lp("onboarding"),
-        lp("component"), lp("begin_login"),
-        lp("errors"), lp("We couldn't find an active X account with that username."),
+        lp("page"),
+        lp("onboarding"),
+        lp("component"),
+        lp("begin_login"),
+        lp("errors"),
+        lp("We couldn't find an active X account with that username."),
         new Uint8Array([0x13, 0x02, 0x01, 0x0a]),
         lp("error"),
-        lp("username_or_email"), lp("We couldn't find an active X account with that username."),
+        lp("username_or_email"),
+        lp("We couldn't find an active X account with that username."),
       ),
     );
     expect(fakeAccount.challengeKind).toBe("error");
@@ -95,28 +101,33 @@ describe("Jetfuel binary decoder", () => {
 
     const wrongPw = decodeJetfuelResponse(
       concat(
-        lp("page"), lp("onboarding"),
-        lp("component"), lp("login_enter_password"),
-        lp("errors"), lp("The password you entered is incorrect."),
+        lp("page"),
+        lp("onboarding"),
+        lp("component"),
+        lp("login_enter_password"),
+        lp("errors"),
+        lp("The password you entered is incorrect."),
         new Uint8Array([0x13, 0x02, 0x01, 0x0a]),
         lp("error"),
-        lp("password"), lp("The password you entered is incorrect."),
+        lp("password"),
+        lp("The password you entered is incorrect."),
       ),
     );
     expect(wrongPw.challengeKind).toBe("error");
     expect(wrongPw.error).toBe("The password you entered is incorrect.");
 
-    const shortErr = decodeJetfuelResponse(
-      concat(lp("errors"), lp("Invalid credentials")),
-    );
+    const shortErr = decodeJetfuelResponse(concat(lp("errors"), lp("Invalid credentials")));
     expect(shortErr.challengeKind).toBe("error");
     expect(shortErr.error).toBe("Invalid credentials");
 
     const success = decodeJetfuelResponse(
       concat(
-        lp("user_id"), lp("1000000000000000001"),
-        lp("username"), lp("example_user"),
-        lp("component"), lp("login_success"),
+        lp("user_id"),
+        lp("1000000000000000001"),
+        lp("username"),
+        lp("example_user"),
+        lp("component"),
+        lp("login_success"),
         lp("complete"),
       ),
     );
@@ -144,7 +155,8 @@ describe("Jetfuel binary decoder", () => {
         lp("from_prelude_gate"),
         new Uint8Array([0x00]),
         lp("session_token$ee4397f2-310a-4e2f-bbde-7c498829e097"),
-        lp("component"), lp("prelude_gate"),
+        lp("component"),
+        lp("prelude_gate"),
         lp("Something went wrong"),
         lp("Preparing verification"),
         lp("prelude_dispatch_id"),
@@ -215,7 +227,11 @@ describe("HAR-style offline contract test", () => {
               getSendVariables: false,
               headers: {},
             },
-            request: { method: "GET", url: "https://api.x.com/graphql/har_home_id/HomeTimeline", headers: [] },
+            request: {
+              method: "GET",
+              url: "https://api.x.com/graphql/har_home_id/HomeTimeline",
+              headers: [],
+            },
           },
         ],
       },
@@ -237,7 +253,14 @@ describe("HAR-style offline contract test", () => {
                         tweet_results: {
                           result: {
                             rest_id: "500",
-                            core: { user_results: { result: { rest_id: "12", core: { screen_name: "tigerman", name: "Tiger Man" } } } },
+                            core: {
+                              user_results: {
+                                result: {
+                                  rest_id: "12",
+                                  core: { screen_name: "tigerman", name: "Tiger Man" },
+                                },
+                              },
+                            },
                             legacy: { full_text: "Contract check", favorite_count: 7 },
                             content_disclosure: {
                               advertising_disclosure: { is_paid_promotion: true },
@@ -247,7 +270,10 @@ describe("HAR-style offline contract test", () => {
                       },
                     },
                   },
-                  { entryId: "cursor-bottom-1", content: { cursorType: "Bottom", value: "NEXT_CURSOR" } },
+                  {
+                    entryId: "cursor-bottom-1",
+                    content: { cursorType: "Bottom", value: "NEXT_CURSOR" },
+                  },
                 ],
               },
             ],
@@ -318,7 +344,12 @@ describe("tx-id module discovery", () => {
         findScript: async () => entries[0],
         grep: async (pattern: RegExp | string) => {
           const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
-          const hits: { url: string; captures: string[]; entry: (typeof entries)[number]; match: string }[] = [];
+          const hits: {
+            url: string;
+            captures: string[];
+            entry: (typeof entries)[number];
+            match: string;
+          }[] = [];
           for (const entry of entries) {
             const m = re.exec(entry.responseBody);
             if (m) hits.push({ url: entry.url, captures: m.slice(1), entry, match: m[0] });
@@ -342,7 +373,9 @@ describe("tx-id module discovery", () => {
         grep: async (pattern: RegExp | string) => {
           const re = typeof pattern === "string" ? new RegExp(pattern) : pattern;
           const m = re.exec(html);
-          return m ? [{ url: htmlEntry.url, captures: m.slice(1), entry: htmlEntry, match: m[0] }] : [];
+          return m
+            ? [{ url: htmlEntry.url, captures: m.slice(1), entry: htmlEntry, match: m[0] }]
+            : [];
         },
       },
       eval: async () => null,
@@ -407,7 +440,10 @@ describe("login hygiene & step-level errors", () => {
         const hdrs = args[2] as Record<string, string> | undefined;
         if (hdrs) seenHeaders.push(hdrs);
         if (url.includes("/onboarding/web/actions/begin_login")) {
-          return { status: 400, bodyBase64: btoa("/onboarding/web/errors?We've temporarily limited your login.") };
+          return {
+            status: 400,
+            bodyBase64: btoa("/onboarding/web/errors?We've temporarily limited your login."),
+          };
         }
         return { status: 200, bodyBase64: btoa("/onboarding/web/actions/passkey_one_fa") };
       },
@@ -570,7 +606,10 @@ describe("login hygiene & step-level errors", () => {
       const coldSession = {
         debug: {
           async cookies() {
-            return [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-cold-1" }];
+            return [
+              { name: "guest_id", value: "gid-1" },
+              { name: "gt", value: "gt-cold-1" },
+            ];
           },
         },
         network: {
@@ -629,7 +668,9 @@ describe("login hygiene & step-level errors", () => {
       });
 
       const persisted = loadRuntimeDiscoveryCache(dir, entryUrl);
-      expect(persisted?.castleSdkUrl).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-cold.js");
+      expect(persisted?.castleSdkUrl).toBe(
+        "https://abs.twimg.com/x-web/x-web/assets/castle-cold.js",
+      );
       expect(persisted?.castlePublicKey).toBe("pk_cold999");
       expect(persisted?.jfVersion).toBe("JP-7");
     } finally {
@@ -665,7 +706,10 @@ describe("login hygiene & step-level errors", () => {
     const session = {
       debug: {
         async cookies() {
-          return [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-1" }];
+          return [
+            { name: "guest_id", value: "gid-1" },
+            { name: "gt", value: "gt-1" },
+          ];
         },
       },
       network: {
@@ -736,10 +780,13 @@ describe("login hygiene & step-level errors", () => {
           return {
             status: 200,
             bodyBase64: toB64(
-              lp("component"), lp("login_enter_password"),
-              lp("errors"), lp("The password you entered is incorrect."),
+              lp("component"),
+              lp("login_enter_password"),
+              lp("errors"),
+              lp("The password you entered is incorrect."),
               lp("error"),
-              lp("password"), lp("The password you entered is incorrect."),
+              lp("password"),
+              lp("The password you entered is incorrect."),
             ),
           };
         }
@@ -820,7 +867,10 @@ describe("login hygiene & step-level errors", () => {
                 { name: "auth_token", value: "auth-ok" },
                 { name: "ct0", value: "ct0-ok" },
               ]
-            : [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-1" }];
+            : [
+                { name: "guest_id", value: "gid-1" },
+                { name: "gt", value: "gt-1" },
+              ];
         },
       },
       network: {
@@ -873,8 +923,13 @@ describe("login hygiene & step-level errors", () => {
           return {
             status: 200,
             bodyBase64: toB64(
-              lp("/onboarding/web/actions/login_enter_password"), sep,
-              lp("session_token"), sep, lp(sessionUuid1), sep, lp("password"),
+              lp("/onboarding/web/actions/login_enter_password"),
+              sep,
+              lp("session_token"),
+              sep,
+              lp(sessionUuid1),
+              sep,
+              lp("password"),
             ),
           };
         }
@@ -882,12 +937,20 @@ describe("login hygiene & step-level errors", () => {
           return {
             status: 200,
             bodyBase64: toB64(
-              lp("/onboarding/web#/s/prelude_gate/r-1964je"), sep,
-              lp("/onboarding/web/actions/begin_login_acid"), sep,
-              lp("prelude_dispatch_id"), sep,
-              lp("from_prelude_gate"), sep,
-              lp(`session_token$${sessionUuid2}`), sep,
-              lp("component"), sep, lp("prelude_gate"), sep,
+              lp("/onboarding/web#/s/prelude_gate/r-1964je"),
+              sep,
+              lp("/onboarding/web/actions/begin_login_acid"),
+              sep,
+              lp("prelude_dispatch_id"),
+              sep,
+              lp("from_prelude_gate"),
+              sep,
+              lp(`session_token$${sessionUuid2}`),
+              sep,
+              lp("component"),
+              sep,
+              lp("prelude_gate"),
+              sep,
               lp("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG"),
             ),
           };
@@ -896,11 +959,18 @@ describe("login hygiene & step-level errors", () => {
           return {
             status: 200,
             bodyBase64: toB64(
-              lp("/onboarding/web#/s/verify_code/r-rktpfq"), sep,
-              lp("/onboarding/web/actions/finish_login_acid"), sep,
-              lp("code"), sep,
-              lp("destination_type"), sep, lp("email"), sep,
-              lp(`session_token$${sessionUuid3}`), sep,
+              lp("/onboarding/web#/s/verify_code/r-rktpfq"),
+              sep,
+              lp("/onboarding/web/actions/finish_login_acid"),
+              sep,
+              lp("code"),
+              sep,
+              lp("destination_type"),
+              sep,
+              lp("email"),
+              sep,
+              lp(`session_token$${sessionUuid3}`),
+              sep,
               lp("We sent a security code to your email"),
             ),
           };
