@@ -56,6 +56,45 @@ function hasGuestExpiredErrorCode(body: unknown): boolean {
   });
 }
 
+const TEXT_ENCODER = new TextEncoder();
+
+function buildMultipartBody(
+  fields: readonly TransportMultipartField[],
+): { readonly contentType: string; readonly body: Uint8Array } {
+  const boundary = `----WebKitFormBoundary${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const chunks: Uint8Array[] = [];
+  for (const field of fields) {
+    const safeName = field.name.replace(/"/g, "%22");
+    let header = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"`;
+    if (typeof field.value === "string") {
+      if (field.filename) {
+        header += `; filename="${field.filename.replace(/"/g, "%22")}"`;
+      }
+      if (field.contentType) {
+        header += `\r\nContent-Type: ${field.contentType}`;
+      }
+      header += `\r\n\r\n${field.value}\r\n`;
+      chunks.push(TEXT_ENCODER.encode(header));
+    } else {
+      const filename = (field.filename || "file").replace(/"/g, "%22");
+      const contentType = field.contentType || "application/octet-stream";
+      header += `; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`;
+      chunks.push(TEXT_ENCODER.encode(header));
+      chunks.push(field.value);
+      chunks.push(TEXT_ENCODER.encode("\r\n"));
+    }
+  }
+  chunks.push(TEXT_ENCODER.encode(`--${boundary}--\r\n`));
+  const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    body.set(c, offset);
+    offset += c.byteLength;
+  }
+  return { contentType: `multipart/form-data; boundary=${boundary}`, body };
+}
+
 function serializeMultipart(
   fields: readonly TransportMultipartField[],
 ): SerializedMultipartField[] {
@@ -218,14 +257,53 @@ export class VirtualTwitterTransport implements TwitterTransport {
 
     const timeoutMs = req.timeoutMs ?? this.runtime.timeoutMs;
     const keepalive = Boolean(req.keepalive);
+    const includeCookies = req.includeCookies !== false;
 
-    const result = await session.eval<{
+    let result: {
       readonly ok: boolean;
       readonly status: number;
       readonly url: string;
       readonly headers: Record<string, string>;
       readonly text: string;
-    }>(
+    };
+
+    if (typeof session.fetch === "function") {
+      let directBody: string | Uint8Array | undefined;
+      if (req.multipart && req.multipart.length > 0) {
+        const encoded = buildMultipartBody(req.multipart);
+        headers["content-type"] = encoded.contentType;
+        directBody = encoded.body;
+      } else if (textBody !== null) {
+        directBody = textBody;
+      } else if (req.body instanceof Uint8Array) {
+        directBody = req.body;
+      }
+      const resp = await session.fetch(req.url, {
+        method: req.method,
+        headers,
+        ...(directBody !== undefined ? { body: directBody } : {}),
+        credentials: includeCookies ? "include" : "omit",
+        timeoutMs,
+      });
+      const respHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(resp.headers)) {
+        respHeaders[k.toLowerCase()] = String(v);
+      }
+      result = {
+        ok: resp.ok,
+        status: resp.status,
+        url: resp.url || req.url,
+        headers: respHeaders,
+        text: resp.body,
+      };
+    } else {
+      result = await session.eval<{
+        readonly ok: boolean;
+        readonly status: number;
+        readonly url: string;
+        readonly headers: Record<string, string>;
+        readonly text: string;
+      }>(
       `async (url, method, reqHeaders, bodyStr, bodyB64, parts, includeCookies, reqTimeoutMs, reqKeepalive) => {
         let body = undefined;
         if (parts && parts.length > 0) {
@@ -270,19 +348,20 @@ export class VirtualTwitterTransport implements TwitterTransport {
         const text = await resp.text();
         return { ok: resp.ok, status: resp.status, url: resp.url || url, headers: respHeaders, text };
       }`,
-      [
-        req.url,
-        req.method,
-        headers,
-        textBody,
-        binaryBase64,
-        multipart,
-        req.includeCookies !== false,
-        timeoutMs,
-        keepalive,
-      ],
-      { maxWaitMs: timeoutMs + 2_000 },
-    );
+        [
+          req.url,
+          req.method,
+          headers,
+          textBody,
+          binaryBase64,
+          multipart,
+          includeCookies,
+          timeoutMs,
+          keepalive,
+        ],
+        { maxWaitMs: timeoutMs + 2_000, advanceClock: false },
+      );
+    }
 
     let json: unknown = null;
     if (result.text) {

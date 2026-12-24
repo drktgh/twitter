@@ -51,6 +51,9 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://*.sentry.io/*",
   "*://api.x.com/1.1/flow/timeline.json*",
   "*://api.x.com/1.1/help/settings.json*",
+  "*://api.x.com/1.1/hashflags.json*",
+  "*://api.x.com/1.1/session/update.json*",
+  "*://abs.twimg.com/hashflags/*",
 ] as const;
 
 const DEFAULT_VIRTUAL_SEED = 42;

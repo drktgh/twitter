@@ -1251,6 +1251,9 @@ export class TwitterClient implements AsyncDisposable {
     });
     this.flagsSnapshot = merged;
     this.flatFlags = flattenFeatureFlags(merged);
+    if (this.featureFlagsPath) {
+      saveFeatureFlagsFile(this.featureFlagsPath, merged);
+    }
   }
 
   private async maybeNotifyBounce(
