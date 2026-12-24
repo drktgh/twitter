@@ -500,7 +500,7 @@ async function runDiagnostic(
 
     const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
     const beginHeaders = await baseHeaders(beginUrl, "POST");
-    const beginCastleToken = await sdk.callAsync<string>("createRequestToken", [], { stepMs: 50, advanceClock: false });
+    const beginCastleToken = await sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
     const begin = await fetchJetfuelWithTrace(
       session,
       beginUrl,

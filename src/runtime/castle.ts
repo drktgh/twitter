@@ -710,7 +710,7 @@ export async function loginWithCastleJetfuel(input: {
       [],
       { stepMs: 50, maxWaitMs: 5_000 },
     ).catch(() => undefined);
-    return sdk.callAsync<string>("createRequestToken", [], { stepMs: 50, advanceClock: false });
+    return sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
   };
 
   if (!guestToken) {
