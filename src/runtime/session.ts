@@ -212,6 +212,28 @@ export interface VirtualRuntimeOptions {
  * Manages the live `@drktgh/virtual` browser session, dynamic Bearer/tx-id discovery,
  * RFC-6265 cookies (`auth_token`, `ct0`, `gt`), and storage state persistence.
  */
+/**
+ * Sync the virtual clock to host wall time without leaving positive future drift.
+ * Because virtual's `clock.sync()` is monotonic and cannot rewind, if prior
+ * `clock.advance()` or organic input calls pushed virtual `Date.now()` ahead of
+ * host `Date.now()`, wait for wall time to catch up before syncing.
+ */
+export async function syncClockAligned(
+  session: VirtualSession,
+  maxWaitMs = 5000,
+): Promise<void> {
+  if (typeof session.clock.sync !== "function") return;
+  const res = await session.clock.sync();
+  const v8Now =
+    typeof res?.nowMs === "number" && Number.isFinite(res.nowMs) ? res.nowMs : undefined;
+  if (v8Now === undefined) return;
+  const overshootMs = v8Now - Date.now();
+  if (overshootMs > 0 && overshootMs <= maxWaitMs) {
+    await new Promise((r) => setTimeout(r, Math.ceil(overshootMs) + 5));
+    await session.clock.sync();
+  }
+}
+
 export class VirtualRuntime implements AsyncDisposable {
   private session: VirtualSession | null = null;
   private tx: TxIdGenerator | null = null;
@@ -521,6 +543,7 @@ export class VirtualRuntime implements AsyncDisposable {
     } else {
       const tHydrate = performance.now();
       await this.settleHydration(session);
+      await syncClockAligned(session);
       this.hydrated = true;
       logTiming("boot.settleHydration", tHydrate);
       const [adaptive, postSnapshot] = await Promise.all([
@@ -599,18 +622,14 @@ export class VirtualRuntime implements AsyncDisposable {
       this.cachedDiscovery?.castlePublicKey &&
       this.cachedDiscovery?.bearerToken,
     );
-    if (warmCache && !force) {
-      await this.settleHydration(this.session, 2, 250);
-    } else {
-      await this.settleHydration(this.session, 6, 350);
-    }
-    await this.session.clock.sync?.();
-    this.logger.debug({ phase: "hydrate", warmCache }, "virtual clock synced after hydration");
+    await this.settleHydration(this.session, 10, 350);
+    await syncClockAligned(this.session);
+    this.logger.debug({ phase: "hydrate", warmCache, force }, "virtual clock synced after hydration");
     logTiming("boot.settleHydration", tHydrate, `warm=${warmCache}`);
     this.hydrated = true;
   }
 
-  async settleHydration(session: VirtualSession, maxSteps = 6, stepMs = 350): Promise<void> {
+  async settleHydration(session: VirtualSession, maxSteps = 10, stepMs = 350): Promise<void> {
     // Never call `runAllTimers()` here: X schedules 30-minute background timers,
     // which would fast-forward V8's `Date.now()` +30 minutes into the future and
     // trigger Castle timestamp-skew rejections on `begin_login`. Bounded steps flush
@@ -620,13 +639,19 @@ export class VirtualRuntime implements AsyncDisposable {
     for (let step = 0; step < maxSteps; step += 1) {
       await session.clock.advance(stepMs);
       const signature = await session.eval<string>(`(() => {
+        const sheets = document.styleSheets;
+        let rules = 0;
+        for (let i = 0; i < sheets.length; i += 1) {
+          try { rules += sheets[i].cssRules.length; } catch {}
+        }
         const headCount = document.head?.childElementCount ?? 0;
         const bodyCount = document.body?.childElementCount ?? 0;
         const rootCount = document.body?.firstElementChild?.childElementCount ?? 0;
         const hasVerifyMeta = document.querySelector('meta[name="twitter-site-verification"]') ? 1 : 0;
         return [
           document.scripts.length,
-          document.styleSheets.length,
+          sheets.length,
+          rules,
           headCount,
           bodyCount,
           rootCount,
@@ -636,7 +661,7 @@ export class VirtualRuntime implements AsyncDisposable {
       if (signature === previous) stableSteps += 1;
       else stableSteps = 0;
       previous = signature;
-      if (step >= 1 && stableSteps >= 1) break;
+      if (step >= 2 && stableSteps >= 2) break;
     }
   }
 

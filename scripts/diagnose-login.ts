@@ -428,7 +428,7 @@ async function runDiagnostic(
     await session.clock.advance(jitter(250, 40));
     await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
     await session.clock.advance(jitter(100, 25));
-    await session.clock.sync?.();
+    await syncClockAligned(session);
     clocks.postTelemetry = await probeClock(session);
     log.debug(
       { phase: "postTelemetry", clock: clocks.postTelemetry, usedCachedCastle, needsGuestIdWarmup },

@@ -23,7 +23,7 @@ import {
 } from "../src/runtime/adaptive/index.ts";
 import { importCastleHandle, resolveCastleSdk } from "../src/runtime/castle.ts";
 import { createTxIdGenerator, discoverTxIdModuleUrl } from "../src/runtime/tx-id.ts";
-import { VirtualRuntime } from "../src/runtime/session.ts";
+import { syncClockAligned, VirtualRuntime } from "../src/runtime/session.ts";
 
 describe("adaptable runtime & AST-first discovery", () => {
   test("resolveWithStrategies emits degradation diagnostics when a fallback rescues resolution", async () => {
@@ -336,7 +336,7 @@ describe("adaptable runtime & AST-first discovery", () => {
       timeoutMs: 5000,
     });
     await rt.settleHydration(session, 12);
-    expect(ticks).toBe(2);
+    expect(ticks).toBe(3);
     expect(timerRuns).toBe(0);
   });
 
@@ -463,9 +463,31 @@ describe("adaptable runtime & AST-first discovery", () => {
       timeoutMs: 5000,
     });
     await rt.settleHydration(session, 12);
-    expect(ticks).toBe(2);
+    expect(ticks).toBe(3);
     expect(
       evalExprs.every((e) => !e.includes("outerHTML") && !e.includes('querySelectorAll("*")')),
     ).toBe(true);
+  });
+
+  test("syncClockAligned waits for wall clock to catch up when virtual clock overshoots", async () => {
+    let syncCalls = 0;
+    const futureMs = Date.now() + 60;
+    const session = {
+      clock: {
+        async sync() {
+          syncCalls += 1;
+          return {
+            nowMs: syncCalls === 1 ? futureMs : Math.max(futureMs, Date.now()),
+            timersFired: 0,
+          };
+        },
+      },
+    } as unknown as VirtualSession;
+
+    const t0 = Date.now();
+    await syncClockAligned(session);
+    const elapsed = Date.now() - t0;
+    expect(syncCalls).toBe(2);
+    expect(elapsed).toBeGreaterThanOrEqual(55);
   });
 });

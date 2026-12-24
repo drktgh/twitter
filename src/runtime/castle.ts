@@ -13,7 +13,7 @@ import {
   type RuntimeDiscoveryCacheEntry,
 } from "./adaptive/index.ts";
 import type { AuthChallenge, AuthChallengeHandler, AuthChallengeKind } from "../types.ts";
-import { formatAcceptLanguage, normalizeClientLanguage } from "./session.ts";
+import { formatAcceptLanguage, normalizeClientLanguage, syncClockAligned } from "./session.ts";
 import { bytesToBase64 } from "./transport.ts";
 import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
 import type { TxIdGenerator } from "./tx-id.ts";
@@ -849,7 +849,7 @@ export async function loginWithCastleJetfuel(input: {
   await session.clock.advance(jitter(250, 40));
   await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
   await session.clock.advance(jitter(100, 25));
-  await session.clock.sync?.();
+  await syncClockAligned(session);
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
   logTiming("castle.import+configure+telemetry", tSdk);
