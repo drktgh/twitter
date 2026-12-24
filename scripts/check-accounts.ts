@@ -17,7 +17,7 @@ const sleep = (ms: number): Promise<void> =>
 
 const envPath = getFlag("--env") ?? ".env";
 const slotsArg = getFlag("--slots");
-const fresh = hasFlag("--fresh");
+const useSession = hasFlag("--session");
 const noSave = hasFlag("--no-save");
 
 const cfg = loadArenaEnvConfig(envPath);
@@ -61,10 +61,11 @@ interface AccountCheckResult {
 async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult> {
   const started = performance.now();
   const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
-  const useSessionFile = !fresh && existsSync(sessionFile);
+  const useSessionFile = useSession && existsSync(sessionFile);
+  const useCookie = useSession && !useSessionFile && Boolean(acc.authToken);
   const authMode = useSessionFile
     ? "session"
-    : acc.authToken
+    : useCookie
       ? "cookie"
       : acc.password
         ? "password"
@@ -77,15 +78,19 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
 
   try {
     if (authMode === "none") {
-      throw new Error("No session file, authToken, or password configured");
+      throw new Error(
+        useSession
+          ? "No session file, authToken, or password configured"
+          : "No password configured (pass --session to allow saved session or authToken)",
+      );
     }
 
     const loginStart = performance.now();
     const loginRes = useSessionFile
       ? await client.login({ sessionPath: sessionFile })
-      : acc.authToken
+      : useCookie
         ? await client.login({
-            authToken: acc.authToken,
+            authToken: acc.authToken!,
             ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
           })
         : await client.login({
@@ -167,8 +172,9 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
 }
 
 const isPasswordCheck = (acc: ArenaAccountConfig): boolean => {
+  if (!useSession) return Boolean(acc.password);
   const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
-  return (fresh || !existsSync(sessionFile)) && !acc.authToken && Boolean(acc.password);
+  return !existsSync(sessionFile) && !acc.authToken && Boolean(acc.password);
 };
 
 const totalStart = performance.now();

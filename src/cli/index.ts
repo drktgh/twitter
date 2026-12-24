@@ -57,7 +57,7 @@ Commands:
   catalog show <opName> [--cache-dir <dir>] [--json]
       Show operation ID, HTTP method, URL, required arguments, and provider keys.
 
-  check [--slots A,B,C,D] [--timing] [--env <path>] [--fresh] [--no-save]
+  check [--slots A,B,C,D] [--timing] [--env <path>] [--session] [--no-save]
       Run arena account health checks (sets DEBUG_TIMING=1 when --timing is passed).
 `);
 }

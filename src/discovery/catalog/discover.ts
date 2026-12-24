@@ -1995,10 +1995,34 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   let startupChunk: string | null = null;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
+  let inFlight = 0;
+  const waiters: Array<() => void> = [];
+  const wakeAll = (): void => {
+    while (waiters.length > 0) {
+      waiters.pop()?.();
+    }
+  };
+  const nextChunk = async (): Promise<string | null> => {
+    while (true) {
+      if (queue.length > 0) {
+        const item = queue.shift() ?? null;
+        if (item !== null) {
+          inFlight += 1;
+          return item;
+        }
+      }
+      if (inFlight === 0) return null;
+      await new Promise<void>((resolveWaiter) => {
+        waiters.push(resolveWaiter);
+      });
+    }
+  };
+
   const worker = async (): Promise<void> => {
-    while (queue.length > 0 && seen.size <= MAX_CHUNKS) {
-      const chunk = queue.shift();
+    while (true) {
+      const chunk = await nextChunk();
       if (!chunk) return;
+      try {
       const src = await readChunk(chunk).catch(() => null);
       if (!src) continue;
 
@@ -2066,10 +2090,19 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
           });
         }
       }
+      let added = false;
       for (const ref of extractChunkRefs(src, chunk, chunkAst)) {
         if (!seen.has(ref) && seen.size < MAX_CHUNKS) {
           seen.add(ref);
           queue.push(ref);
+          added = true;
+        }
+      }
+      if (added) wakeAll();
+      } finally {
+        inFlight -= 1;
+        if (queue.length === 0 && inFlight === 0) {
+          wakeAll();
         }
       }
     }
