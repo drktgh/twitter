@@ -332,7 +332,7 @@ async function runDiagnostic(
 
   try {
     log.info({ locale, timezone, variant }, "diagnostic slot start");
-    const { session, tx } = await runtime.ensureBooted();
+    const { session, tx } = await runtime.ensureBooted(undefined, { fullPage: true });
     clocks.postBoot = await probeClock(session);
     log.debug({ phase: "postBoot", clock: clocks.postBoot }, "boot finished");
     await runtime.ensureHydrated();

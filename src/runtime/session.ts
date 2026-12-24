@@ -304,11 +304,17 @@ export class VirtualRuntime implements AsyncDisposable {
   }
 
   /** Lazily boot `@drktgh/virtual`, load `https://x.com`, and initialize live tx-id signing. */
-  async ensureBooted(initialState?: StorageState): Promise<{
+  async ensureBooted(
+    initialState?: StorageState,
+    options?: { readonly fullPage?: boolean },
+  ): Promise<{
     readonly session: VirtualSession;
     readonly tx: TxIdGenerator;
   }> {
     if (this.session && this.tx) {
+      if (options?.fullPage && !this.fullPageLoaded) {
+        await this.ensureFullPageLoaded();
+      }
       return { session: this.session, tx: this.tx };
     }
 
@@ -400,6 +406,7 @@ export class VirtualRuntime implements AsyncDisposable {
         ? loadLatestRuntimeDiscoveryCache(this.options.cacheDir)
         : null;
     const canTryLightweightBoot = Boolean(
+      !options?.fullPage &&
       typeof session.fetch === "function" &&
       latestCached?.entryUrl &&
       latestCached?.txModuleUrl &&
@@ -749,6 +756,17 @@ export class VirtualRuntime implements AsyncDisposable {
   async fetchText(url: string, timeoutMs?: number): Promise<string> {
     const { session } = await this.ensureBooted();
     const limitMs = timeoutMs ?? this.options.timeoutMs;
+    if (typeof session.fetch === "function") {
+      const resp = await session.fetch(url, {
+        method: "GET",
+        credentials: "include",
+        timeoutMs: limitMs,
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} fetching ${url}`);
+      }
+      return resp.body;
+    }
     return session.eval<string>(
       `async (u, t) => {
         const init = { credentials: "include" };
@@ -762,7 +780,7 @@ export class VirtualRuntime implements AsyncDisposable {
         return r.text();
       }`,
       [url, limitMs],
-      { maxWaitMs: limitMs + 2_000 },
+      { maxWaitMs: limitMs + 2_000, advanceClock: false },
     );
   }
 
