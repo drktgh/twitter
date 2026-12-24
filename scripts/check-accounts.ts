@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import { dirname, join, resolve } from "node:path";
 import { loadArenaEnvConfig, type ArenaAccountConfig } from "../src/arena/index.ts";
 import { TwitterClient } from "../src/client.ts";
@@ -89,7 +90,27 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
             authToken: acc.authToken,
             ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
           })
-        : await client.login({ username: acc.username, password: acc.password! });
+        : await client.login({
+            username: acc.username,
+            password: acc.password!,
+            ...(process.stdin.isTTY
+              ? {
+                  onChallenge: async (challenge) => {
+                    const rl = createInterface({ input: process.stdin, output: process.stdout });
+                    try {
+                      const prompt = challenge.prompt ?? `Complete ${challenge.kind} challenge`;
+                      const answer = await rl.question(
+                        `[CHALLENGE] ${acc.slot} @${acc.username} (${challenge.kind}): ${prompt}\nEnter code (or press Enter to skip): `,
+                      );
+                      const trimmed = answer.trim();
+                      return trimmed.length > 0 ? trimmed : null;
+                    } finally {
+                      rl.close();
+                    }
+                  },
+                }
+              : {}),
+          });
     const loginMs = Math.round(performance.now() - loginStart);
 
     if (!loginRes.ok || !loginRes.isAuthenticated) {

@@ -260,11 +260,23 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
     joinedLower.includes("login_two_factor")
   ) {
     challengeKind = "totp";
-  } else if (joinedLower.includes("email_otp") || (joinedLower.includes("email") && joinedLower.includes("verification"))) {
+  } else if (
+    joinedLower.includes("email_otp") ||
+    (joinedLower.includes("email") &&
+      (joinedLower.includes("verification") ||
+        joinedLower.includes("verify_code") ||
+        joinedLower.includes("verifycode") ||
+        joinedLower.includes("finish_login_acid") ||
+        joinedLower.includes("security code")))
+  ) {
     challengeKind = "email_otp";
   } else if (
     joinedLower.includes("sms") ||
-    (joinedLower.includes("phone") && joinedLower.includes("code"))
+    (joinedLower.includes("phone") &&
+      (joinedLower.includes("code") ||
+        joinedLower.includes("verify_code") ||
+        joinedLower.includes("verifycode") ||
+        joinedLower.includes("finish_login_acid")))
   ) {
     challengeKind = "sms_otp";
   } else if (
@@ -281,7 +293,7 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
     challengeKind = "done";
   }
 
-  const promptText =
+  const rawPrompt =
     tokens.find(
       (t) =>
         t.length >= 12 &&
@@ -293,6 +305,13 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
         t !== "Something went wrong" &&
         /\s/.test(t),
     ) ?? null;
+  const promptText =
+    rawPrompt &&
+    rawPrompt.length > 1 &&
+    !/[A-Za-z0-9]/.test(rawPrompt[0] ?? "") &&
+    rawPrompt.charCodeAt(0) === rawPrompt.length - 1
+      ? rawPrompt.slice(1)
+      : rawPrompt;
 
   return {
     actions,
@@ -573,6 +592,51 @@ async function fetchJetfuel(
   );
   const decoded = decodeJetfuelResponse(base64ToBytes(raw.bodyBase64));
   return { status: raw.status, ...decoded };
+}
+
+const PRELUDE_DIRECT_EXPORT_PATTERN =
+  /\bexport\s*\{[^}]*\bas\s+dispatchSignals\b|\bexport\s+(?:async\s+)?function\s+dispatchSignals\b/;
+const PRELUDE_LAZY_IMPORT_PATTERN =
+  /(?:dispatchSignals[\s\S]{0,240}?\bimport\(\s*[`'"]([^`'"]+\.js)[`'"]\s*\)|\bimport\(\s*[`'"]([^`'"]+\.js)[`'"]\s*\)[\s\S]{0,180}?dispatchSignals)/;
+
+function findPreludeUrlInSnapshot(snapshot: NetworkLogSnapshot): string | null {
+  for (const entry of snapshot.entries) {
+    const body = entry.responseBody;
+    if (!body) continue;
+    if (PRELUDE_DIRECT_EXPORT_PATTERN.test(body)) {
+      return entry.url;
+    }
+  }
+  for (const entry of snapshot.entries) {
+    const body = entry.responseBody;
+    if (!body || !body.includes("dispatchSignals")) continue;
+    const m = PRELUDE_LAZY_IMPORT_PATTERN.exec(body);
+    const spec = m?.[1] ?? m?.[2];
+    if (spec) {
+      try {
+        return new URL(spec, entry.url).href;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Dynamically discover X's `@prelude.so/js-sdk` ES module chunk (`dispatchSignals`)
+ * from loaded network scripts without hardcoding chunk hashes.
+ */
+export async function resolvePreludeSdkUrl(
+  session: VirtualSession,
+  initialSnapshot?: NetworkLogSnapshot | null,
+): Promise<string | null> {
+  if (initialSnapshot) {
+    const direct = findPreludeUrlInSnapshot(initialSnapshot);
+    if (direct) return direct;
+  }
+  const refreshed = await refreshNetworkSnapshot(session, initialSnapshot);
+  return findPreludeUrlInSnapshot(refreshed);
 }
 
 function toFullJetfuelUrl(action: string): string {
@@ -894,6 +958,48 @@ export async function loginWithCastleJetfuel(input: {
 
     const nextAction =
       lastStep.actions.find((a) => a.includes("/actions/")) ?? lastStep.actions[0] ?? null;
+
+    if (lastStep.challengeKind === "prelude" && lastStep.preludeSdkKey && nextAction) {
+      const preludeUrl = await resolvePreludeSdkUrl(session, input.snapshot);
+      if (preludeUrl) {
+        try {
+          const preludeMod = await session.importModule(preludeUrl);
+          await using _preludeGuard: JsHandle = preludeMod;
+          const dispatchId = await preludeMod.callAsync<string>(
+            "dispatchSignals",
+            [lastStep.preludeSdkKey],
+            { stepMs: 50 },
+          );
+          if (dispatchId) {
+            const preludeActionUrl = toFullJetfuelUrl(nextAction);
+            lastStep = await fetchJetfuel(
+              session,
+              preludeActionUrl,
+              "POST",
+              {
+                ...(await baseHeaders(preludeActionUrl, "POST")),
+                "content-type": "application/x-www-form-urlencoded",
+              },
+              {
+                prelude_dispatch_id: dispatchId,
+                ...(lastStep.formFields.includes("from_prelude_gate")
+                  ? { from_prelude_gate: "true" }
+                  : {}),
+                session_token: activeSessionToken,
+                $castle_token: await mintCastleToken(),
+              },
+            );
+            activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
+            continue;
+          }
+        } catch (err) {
+          log.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            "prelude_gate auto-dispatch failed; falling back to onChallenge",
+          );
+        }
+      }
+    }
 
     if (lastStep.challengeKind === "identifier" && input.email && nextAction) {
       const confirmUrl = toFullJetfuelUrl(nextAction);

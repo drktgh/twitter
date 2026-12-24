@@ -160,6 +160,35 @@ describe("Jetfuel binary decoder", () => {
     expect(preludeGate.formFields).toContain("from_prelude_gate");
     expect(preludeGate.preludeSdkKey).toBe("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG");
     expect(preludeGate.promptText).toBe("Preparing verification");
+
+    const finishAcidEmail = decodeJetfuelResponse(
+      concat(
+        lp("/onboarding/web#/s/verify_code/r-rktpfq"),
+        new Uint8Array([0x00]),
+        lp("/onboarding/web/actions/finish_login_acid"),
+        new Uint8Array([0x00]),
+        lp("code"),
+        new Uint8Array([0x00]),
+        lp("destination_type"),
+        new Uint8Array([0x00]),
+        lp("email"),
+        new Uint8Array([0x00]),
+        lp("session_token$90150d5c-ff21-4610-a0d8-6f815acafce2"),
+        new Uint8Array([0x00]),
+        lp("component"),
+        new Uint8Array([0x00]),
+        lp("verifycode"),
+        new Uint8Array([0x00]),
+        lp("We sent a security code to your email"),
+      ),
+    );
+    expect(finishAcidEmail.challengeKind).toBe("email_otp");
+    expect(finishAcidEmail.actions).toEqual([
+      "/onboarding/web#/s/verify_code/r-rktpfq",
+      "/onboarding/web/actions/finish_login_acid",
+    ]);
+    expect(finishAcidEmail.formFields).toContain("code");
+    expect(finishAcidEmail.promptText).toBe("We sent a security code to your email");
   });
 });
 
@@ -759,5 +788,181 @@ describe("login hygiene & step-level errors", () => {
     expect(res.ok).toBe(false);
     expect(res.failedStep).toBe("login_enter_password");
     expect(res.error).toContain("The password you entered is incorrect.");
+  });
+
+  test("loginWithCastleJetfuel auto-solves prelude_gate via discovered dispatchSignals chunk and surfaces email_otp", async () => {
+    const requests: { url: string; body: string | null }[] = [];
+    const importedUrls: string[] = [];
+    const sessionUuid1 = "11111111-1111-1111-1111-111111111111";
+    const sessionUuid2 = "22222222-2222-2222-2222-222222222222";
+    const sessionUuid3 = "33333333-3333-3333-3333-333333333333";
+
+    const lp = (s: string): Uint8Array => {
+      const encoded = new TextEncoder().encode(s);
+      const out = new Uint8Array(1 + encoded.length);
+      out[0] = encoded.length;
+      out.set(encoded, 1);
+      return out;
+    };
+    const toB64 = (...chunks: Uint8Array[]): string => {
+      const total = chunks.reduce((sum, c) => sum + c.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.length;
+      }
+      return Buffer.from(out).toString("base64");
+    };
+    const sep = new Uint8Array([0x00]);
+
+    let authed = false;
+    const session = {
+      debug: {
+        async cookies() {
+          return authed
+            ? [
+                { name: "guest_id", value: "gid-1" },
+                { name: "auth_token", value: "auth-ok" },
+                { name: "ct0", value: "ct0-ok" },
+              ]
+            : [{ name: "guest_id", value: "gid-1" }, { name: "gt", value: "gt-1" }];
+        },
+      },
+      network: {
+        async log() {
+          return [
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/castle-1.js",
+              responseBody:
+                'const enc = new TextEncoder().encode("x"); export default { createRequestToken: async () => "ctok" };',
+            },
+            {
+              url: "https://abs.twimg.com/x-web/x-web/assets/startup.js",
+              responseBody:
+                `responsive_web_castle_public_key: "pk_test123", Authorization: "Bearer ${"A".repeat(48)}"; ` +
+                'const run = () => import("./prelude-abc123.js").then(m => m.dispatchSignals);',
+            },
+          ];
+        },
+      },
+      async importModule(url: string) {
+        importedUrls.push(url);
+        return {
+          async call() {
+            return null;
+          },
+          async callAsync(name: string, args: unknown[] = []) {
+            if (name === "dispatchSignals") {
+              expect(args[0]).toBe("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG");
+              return "01a2a794-0000-0000-0000-000000000000";
+            }
+            return "ctok";
+          },
+          async dispose() {},
+          async [Symbol.asyncDispose]() {},
+        };
+      },
+      input: { async moveMouse() {} },
+      clock: { async advance() {}, async sync() {} },
+      async eval(fn: string, args: unknown[] = []) {
+        if (fn.includes("https://x.com/home")) return null;
+        if (!args || args.length === 0) return null;
+        const url = String(args[0] ?? "");
+        const body = typeof args[3] === "string" ? args[3] : null;
+        requests.push({ url, body });
+
+        if (url === "https://jf.x.com/onboarding/web?mode=login") {
+          return { status: 200, bodyBase64: toB64(lp("/onboarding/web/actions/begin_login")) };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/begin_login") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("/onboarding/web/actions/login_enter_password"), sep,
+              lp("session_token"), sep, lp(sessionUuid1), sep, lp("password"),
+            ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/login_enter_password") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("/onboarding/web#/s/prelude_gate/r-1964je"), sep,
+              lp("/onboarding/web/actions/begin_login_acid"), sep,
+              lp("prelude_dispatch_id"), sep,
+              lp("from_prelude_gate"), sep,
+              lp(`session_token$${sessionUuid2}`), sep,
+              lp("component"), sep, lp("prelude_gate"), sep,
+              lp("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG"),
+            ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/begin_login_acid") {
+          return {
+            status: 200,
+            bodyBase64: toB64(
+              lp("/onboarding/web#/s/verify_code/r-rktpfq"), sep,
+              lp("/onboarding/web/actions/finish_login_acid"), sep,
+              lp("code"), sep,
+              lp("destination_type"), sep, lp("email"), sep,
+              lp(`session_token$${sessionUuid3}`), sep,
+              lp("We sent a security code to your email"),
+            ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/finish_login_acid") {
+          authed = true;
+          return {
+            status: 200,
+            bodyBase64: toB64(lp("component"), sep, lp("login_success"), sep, lp("complete")),
+          };
+        }
+        return { status: 200, bodyBase64: "" };
+      },
+      async exportState() {
+        return { cookies: { entries: [] }, storage: {} };
+      },
+    } as unknown as VirtualSession;
+
+    const tx = {
+      moduleUrl: "https://abs.twimg.com/x-web/x-web/assets/tx.js",
+      async generate() {
+        return "tx-1";
+      },
+      async generateForUrl() {
+        return "tx-1";
+      },
+      async [Symbol.asyncDispose]() {},
+    } as TxIdGenerator;
+
+    const seenChallenges: string[] = [];
+    const res = await loginWithCastleJetfuel({
+      session,
+      tx,
+      username: "example_user",
+      password: "good_password",
+      timezone: "UTC",
+      locale: "en-US",
+      onChallenge: async (c) => {
+        seenChallenges.push(`${c.kind}:${c.prompt}`);
+        return "123456";
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(importedUrls).toContain("https://abs.twimg.com/x-web/x-web/assets/prelude-abc123.js");
+    expect(seenChallenges).toEqual(["email_otp:We sent a security code to your email"]);
+    expect(requests.map((r) => r.url)).toEqual([
+      "https://jf.x.com/onboarding/web?mode=login",
+      "https://jf.x.com/onboarding/web/actions/begin_login",
+      "https://jf.x.com/onboarding/web/actions/login_enter_password",
+      "https://jf.x.com/onboarding/web/actions/begin_login_acid",
+      "https://jf.x.com/onboarding/web/actions/finish_login_acid",
+    ]);
+    expect(requests[3]?.body).toContain("prelude_dispatch_id=01a2a794-0000-0000-0000-000000000000");
+    expect(requests[3]?.body).toContain("from_prelude_gate=true");
+    expect(requests[4]?.body).toContain("code=123456");
+    expect(requests[4]?.body).toContain(`session_token=${sessionUuid3}`);
   });
 });
