@@ -13,6 +13,7 @@ import {
   createSharedVirtualTransport,
   formatAcceptLanguage,
   normalizeClientLanguage,
+  syncClockAligned,
   VirtualRuntime,
   type VirtualRuntimeOptions,
 } from "../src/runtime/session.ts";
