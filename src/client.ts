@@ -362,7 +362,7 @@ export class TwitterClient implements AsyncDisposable {
     } else {
       const timezone =
         options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
-      const locale = options.locale ?? "en-GB";
+      const locale = options.locale ?? "en-US";
       this.runtime = new VirtualRuntime({
         browser: options.browser ?? this.identityProfile.defaultBrowser,
         identity: this.identityProfile,
