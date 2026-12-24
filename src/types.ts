@@ -93,6 +93,7 @@ export type AuthChallengeKind =
   | "sms_otp"
   | "arkose"
   | "passkey"
+  | "prelude"
   | "identifier"
   | "unknown";
 
@@ -102,6 +103,7 @@ export interface AuthChallenge {
   readonly actionUrl: string | null;
   readonly fields: readonly string[];
   readonly tokens: readonly string[];
+  readonly preludeSdkKey?: string | null;
 }
 
 export type AuthChallengeResponse =
