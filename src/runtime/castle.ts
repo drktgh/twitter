@@ -42,6 +42,8 @@ const KNOWN_FORM_FIELDS = [
   "otp",
   "phone_number",
   "passkey_session_token",
+  "prelude_dispatch_id",
+  "from_prelude_gate",
   "arkose_token",
   "session_token",
 ] as const;
@@ -63,6 +65,7 @@ export interface JetfuelDecodedStep {
   readonly challengeKind: "password" | AuthChallengeKind | "error" | "done";
   readonly promptText: string | null;
   readonly error: string | null;
+  readonly preludeSdkKey?: string | null;
 }
 
 export interface CastleLoginResult {
@@ -193,9 +196,22 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
   const tokens: string[] = [];
   const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
+  let preludeSdkKey: string | null = null;
+  const preludeKeyRe = /sdk_[A-Za-z0-9_-]{16,}/;
+
   for (const s of strings) {
-    if (s.includes("/onboarding/") && !actions.includes(s)) {
-      actions.push(s);
+    const onboardingIdx = s.indexOf("/onboarding/");
+    if (onboardingIdx >= 0) {
+      const cleanAction = s.slice(onboardingIdx);
+      if (!actions.includes(cleanAction)) {
+        actions.push(cleanAction);
+      }
+    }
+    if (!preludeSdkKey) {
+      const keyMatch = preludeKeyRe.exec(s);
+      if (keyMatch?.[0]) {
+        preludeSdkKey = keyMatch[0];
+      }
     }
     const matches = s.match(uuidRe);
     if (matches) {
@@ -251,6 +267,12 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
     (joinedLower.includes("phone") && joinedLower.includes("code"))
   ) {
     challengeKind = "sms_otp";
+  } else if (
+    joinedLower.includes("prelude_gate") ||
+    joinedLower.includes("prelude_dispatch_id") ||
+    joinedLower.includes("begin_login_acid")
+  ) {
+    challengeKind = "prelude";
   } else if (joinedLower.includes("passkey") || joinedLower.includes("webauthn")) {
     challengeKind = "passkey";
   } else if (joinedLower.includes("alternate_identifier")) {
@@ -265,8 +287,10 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
         t.length >= 12 &&
         t.length <= 220 &&
         !t.startsWith("/") &&
+        !t.includes("/onboarding/") &&
         !t.includes("://") &&
         !/^[0-9a-f-]{32,}$/i.test(t) &&
+        t !== "Something went wrong" &&
         /\s/.test(t),
     ) ?? null;
 
@@ -278,6 +302,7 @@ export function decodeJetfuelResponse(bytes: Uint8Array): JetfuelDecodedStep {
     challengeKind,
     promptText,
     error,
+    ...(preludeSdkKey ? { preludeSdkKey } : {}),
   };
 }
 
@@ -552,12 +577,15 @@ async function fetchJetfuel(
 
 function toFullJetfuelUrl(action: string): string {
   if (action.startsWith("http")) return action;
-  return `https://jf.x.com${action.startsWith("/") ? "" : "/"}${action}`;
+  const onboardingIdx = action.indexOf("/onboarding/");
+  const normalized = onboardingIdx >= 0 ? action.slice(onboardingIdx) : action;
+  return `https://jf.x.com${normalized.startsWith("/") ? "" : "/"}${normalized}`;
 }
 
 function defaultChallengeField(kind: AuthChallengeKind, fields: readonly string[]): string {
   if (kind === "identifier" && fields.includes("text")) return "text";
   if (kind === "arkose") return fields.includes("arkose_token") ? "arkose_token" : "challenge_response";
+  if (kind === "prelude") return fields.includes("prelude_dispatch_id") ? "prelude_dispatch_id" : "text";
   if (kind === "passkey") return fields.includes("passkey_session_token") ? "passkey_session_token" : "text";
   if (fields.includes("challenge_response")) return "challenge_response";
   if (fields.includes("verification_code")) return "verification_code";
@@ -899,6 +927,7 @@ export async function loginWithCastleJetfuel(input: {
       actionUrl,
       fields: lastStep.formFields,
       tokens: lastStep.tokens,
+      ...(lastStep.preludeSdkKey ? { preludeSdkKey: lastStep.preludeSdkKey } : {}),
     };
 
     if (!input.onChallenge) {

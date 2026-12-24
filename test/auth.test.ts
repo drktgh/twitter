@@ -134,6 +134,32 @@ describe("Jetfuel binary decoder", () => {
     );
     expect(pwPromptWithFieldErrors.challengeKind).toBe("password");
     expect(pwPromptWithFieldErrors.error).toBeNull();
+
+    const preludeGate = decodeJetfuelResponse(
+      concat(
+        lp("/onboarding/web#/s/prelude_gate/r-1964je"),
+        new Uint8Array([0x00, 0x01]),
+        lp("/onboarding/web/actions/begin_login_acid"),
+        lp("prelude_dispatch_id"),
+        lp("from_prelude_gate"),
+        new Uint8Array([0x00]),
+        lp("session_token$ee4397f2-310a-4e2f-bbde-7c498829e097"),
+        lp("component"), lp("prelude_gate"),
+        lp("Something went wrong"),
+        lp("Preparing verification"),
+        lp("prelude_dispatch_id"),
+        lp("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG"),
+      ),
+    );
+    expect(preludeGate.challengeKind).toBe("prelude");
+    expect(preludeGate.actions).toEqual([
+      "/onboarding/web#/s/prelude_gate/r-1964je",
+      "/onboarding/web/actions/begin_login_acid",
+    ]);
+    expect(preludeGate.formFields).toContain("prelude_dispatch_id");
+    expect(preludeGate.formFields).toContain("from_prelude_gate");
+    expect(preludeGate.preludeSdkKey).toBe("sdk_xsRhlDo8aszYizt2cKTmPZhn0O58kyeIKKGG");
+    expect(preludeGate.promptText).toBe("Preparing verification");
   });
 });
 
