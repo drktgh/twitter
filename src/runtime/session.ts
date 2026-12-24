@@ -1,4 +1,4 @@
-import { noopLogger, startTimer, type TwitterLogger } from "../logger.ts";
+import { noopLogger, type TwitterLogger } from "../logger.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
@@ -544,7 +544,6 @@ export class VirtualRuntime implements AsyncDisposable {
 
   /** Refresh cached auth/CSRF/guest state from the virtual cookie jar. */
   async syncCookies(): Promise<void> {
-    const t = startTimer();
     if (!this.session) return;
     const cookies = (await this.session.debug.cookies()) as readonly CookieRecord[];
     this.authenticated = cookies.some((c) => c.name === "auth_token" && Boolean(c.value));

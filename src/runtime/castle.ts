@@ -519,7 +519,7 @@ export async function discoverCastleAndAuth(
           `(() => {
             for (const s of document.querySelectorAll("script")) {
               const t = s.textContent || "";
-              const m = /responsive_web_castle_public_key["']?\s*[:=]\s*["'](pk_[A-Za-z0-9]+)["']/i.exec(t);
+              const m = /responsive_web_castle_public_key["']?\\s*[:=]\\s*["'](pk_[A-Za-z0-9]+)["']/i.exec(t);
               if (m && m[1]) return m[1];
             }
             return null;

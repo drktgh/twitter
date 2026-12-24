@@ -398,9 +398,6 @@ describe("login hygiene & step-level errors", () => {
       clock: {
         async advance() {},
       },
-      async eval() {
-        return null;
-      },
       async eval(fn: string, args: unknown[] = []) {
         if (fn.includes("https://x.com/?mx=2")) {
           events.push("warmGuest");
@@ -516,9 +513,6 @@ describe("login hygiene & step-level errors", () => {
         },
         input: { async moveMouse() {} },
         clock: { async advance() {} },
-        async eval() {
-          return null;
-        },
         async eval(fn: string, args: unknown[] = []) {
           if (fn.includes("https://x.com/?mx=2") && fn.includes("Promise.all")) {
             combinedWarmAndActivate = true;

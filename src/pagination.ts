@@ -1,4 +1,4 @@
-import { noopLogger, type TwitterLogger } from "./logger.ts";
+import type { TwitterLogger } from "./logger.ts";
 import type { TimelinePage } from "./models/types.ts";
 
 /** Options controlling cursor-based pagination helpers. */

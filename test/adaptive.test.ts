@@ -201,9 +201,6 @@ describe("adaptable runtime & AST-first discovery", () => {
     let loadedScript = "";
 
     const session = {
-      async eval() {
-        return null;
-      },
       async eval(_fn: string, args: unknown[]) {
         if (args[0] === "https://abs.twimg.com/x-web/x-web/castle-v3.js") {
           return { status: 200, body: castleBody };

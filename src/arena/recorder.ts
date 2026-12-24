@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { EMAIL_RE, REDACTED, REDACTED_EMAIL, SENSITIVE_BODY_KEYS, SENSITIVE_HEADER_KEYS, redactHeaders, redactValue } from "../logger.ts";
+import { EMAIL_RE, REDACTED, REDACTED_EMAIL, SENSITIVE_BODY_KEYS, redactHeaders, redactValue } from "../logger.ts";
 import type { TransportRequest, TransportResponse, TwitterTransport } from "../types.ts";
 
 export type ExchangeKind = "graphql" | "rest" | "grpc-web";
