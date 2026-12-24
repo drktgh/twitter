@@ -21,6 +21,7 @@ export {
 } from "./snapshot.ts";
 export { extractModuleSpecifiersFromAst, rewriteDefaultExportToGlobal } from "./ast.ts";
 export {
+  loadLatestRuntimeDiscoveryCache,
   loadRuntimeDiscoveryCache,
   saveRuntimeDiscoveryCache,
   type RuntimeDiscoveryCacheEntry,

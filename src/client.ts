@@ -787,7 +787,14 @@ export class TwitterClient implements AsyncDisposable {
       rateAttempt: number,
       allowPasswordRetry: boolean,
     ): Promise<unknown> => {
+      const debugTiming = process.env.DEBUG_TIMING === "1";
+      const tCat = performance.now();
       const index = await this.ensureCatalog();
+      if (debugTiming) {
+        process.stderr.write(
+          `[timing] graphql.ensureCatalog: ${Math.round(performance.now() - tCat)}ms\n`,
+        );
+      }
       const op = index.requireOperation(operationNameOrAliases);
       const isNonPersisted = !op.id && Boolean(op.text);
       const gqlElapsed = startTimer();

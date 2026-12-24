@@ -4,6 +4,9 @@
   "description": "Dynamic, strictly-typed Twitter/X API client powered by @drktgh/virtual",
   "type": "module",
   "license": "MIT",
+  "bin": {
+    "twitter": "./src/cli/index.ts"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./discovery": "./src/discovery/index.ts",
@@ -16,6 +19,7 @@
     "format:check": "oxfmt --check src test scripts examples",
     "test": "bun test test/",
     "test:live": "X_LIVE_TEST=1 bun test test/live.test.ts",
+    "twitter": "bun run src/cli/index.ts",
     "codegen": "bun run scripts/codegen.ts",
     "arena": "bun run scripts/arena.ts",
     "arena:check": "bun run scripts/check-accounts.ts",

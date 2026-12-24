@@ -12,19 +12,16 @@ export interface RuntimeDiscoveryCacheEntry {
   readonly updatedAt: string;
 }
 
-/** Extract the live `entry-client*.js` URL from a {@link NetworkLogSnapshot} with zero extra RPCs. */
-
-export function loadRuntimeDiscoveryCache(
-  cacheDir: string,
-  entryUrl: string,
-): RuntimeDiscoveryCacheEntry | null {
+function parseRuntimeDiscoveryCache(cacheDir: string): RuntimeDiscoveryCacheEntry | null {
   const filePath = join(resolve(cacheDir), "runtime-discovery.json");
   if (!existsSync(filePath)) return null;
   try {
     const parsed = JSON.parse(
       readFileSync(filePath, "utf8"),
     ) as Partial<RuntimeDiscoveryCacheEntry>;
-    if (!parsed || parsed.entryUrl !== entryUrl) return null;
+    if (!parsed || typeof parsed.entryUrl !== "string" || parsed.entryUrl.length === 0) {
+      return null;
+    }
     return {
       entryUrl: parsed.entryUrl,
       ...(typeof parsed.txModuleUrl === "string" ? { txModuleUrl: parsed.txModuleUrl } : {}),
@@ -42,6 +39,23 @@ export function loadRuntimeDiscoveryCache(
   } catch {
     return null;
   }
+}
+
+/** Load the latest cached runtime discovery entry regardless of `entryUrl`. */
+export function loadLatestRuntimeDiscoveryCache(
+  cacheDir: string,
+): RuntimeDiscoveryCacheEntry | null {
+  return parseRuntimeDiscoveryCache(cacheDir);
+}
+
+/** Load cached runtime discovery URLs only when `entryUrl` matches the live build hash. */
+export function loadRuntimeDiscoveryCache(
+  cacheDir: string,
+  entryUrl: string,
+): RuntimeDiscoveryCacheEntry | null {
+  const parsed = parseRuntimeDiscoveryCache(cacheDir);
+  if (!parsed || parsed.entryUrl !== entryUrl) return null;
+  return parsed;
 }
 
 /** Persist or merge discovered runtime URLs keyed by the current `entryUrl` build hash. */

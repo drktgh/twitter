@@ -234,8 +234,13 @@ export class VirtualTwitterTransport implements TwitterTransport {
       headers["x-guest-token"] = gt;
     }
 
+    const debugTiming = process.env.DEBUG_TIMING === "1";
     if (req.signTransactionId !== false && !headers["x-client-transaction-id"]) {
+      const tTx = performance.now();
       headers["x-client-transaction-id"] = await tx.generateForUrl(req.url, req.method);
+      if (debugTiming) {
+        process.stderr.write(`[timing] transport.txId: ${Math.round(performance.now() - tTx)}ms\n`);
+      }
     }
 
     let textBody: string | null = null;
@@ -278,6 +283,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
       } else if (req.body instanceof Uint8Array) {
         directBody = req.body;
       }
+      const tFetch = performance.now();
       const resp = await session.fetch(req.url, {
         method: req.method,
         headers,
@@ -285,6 +291,11 @@ export class VirtualTwitterTransport implements TwitterTransport {
         credentials: includeCookies ? "include" : "omit",
         timeoutMs,
       });
+      if (debugTiming) {
+        process.stderr.write(
+          `[timing] transport.fetch: ${Math.round(performance.now() - tFetch)}ms (status=${resp.status})\n`,
+        );
+      }
       const respHeaders: Record<string, string> = {};
       for (const [k, v] of Object.entries(resp.headers)) {
         respHeaders[k.toLowerCase()] = String(v);

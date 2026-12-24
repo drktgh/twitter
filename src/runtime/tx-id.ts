@@ -129,13 +129,21 @@ async function ensureVerificationMetaAndSvgs(
   session: VirtualSession,
   getSnapshot: () => Promise<NetworkLogSnapshot>,
 ): Promise<number> {
+  // Fast single-RPC check when both verification <meta> and loading-x-anim-* SVGs are already in DOM.
+  const domState = await session.eval<{ readonly hasMeta: boolean; readonly animCount: number }>(
+    `(() => ({
+      hasMeta: Boolean(document.querySelector('meta[name="twitter-site-verification"]')?.getAttribute("content")),
+      animCount: document.querySelectorAll('svg[id^="loading-x-anim-"]').length,
+    }))()`,
+  );
+  if (domState.hasMeta && domState.animCount > 0) {
+    return domState.animCount;
+  }
+
   const adaptive = await readAdaptiveBootState(session);
 
   // Restore <meta name="twitter-site-verification"> if hydration removed or mutated <head>.
-  const hasMeta = await session.eval<boolean>(
-    'Boolean(document.querySelector(\'meta[name="twitter-site-verification"]\')?.getAttribute("content"))',
-  );
-  if (!hasMeta) {
+  if (!domState.hasMeta) {
     let metaContent = adaptive?.verificationMetaContent ?? null;
     if (!metaContent) {
       const snapshot = await getSnapshot();
@@ -154,9 +162,7 @@ async function ensureVerificationMetaAndSvgs(
     }
   }
 
-  let animCount = await session.eval<number>(
-    "document.querySelectorAll('svg[id^=\"loading-x-anim-\"]').length",
-  );
+  let animCount = domState.animCount;
   if (animCount > 0) return animCount;
 
   // Prefer pre-hydration DOM snapshot captured before React stripped the splash SVGs.
@@ -227,7 +233,10 @@ export async function createTxIdGenerator(
   let handle: JsHandle | null = null;
   if (options?.cachedModuleUrl && isJsUrl(options.cachedModuleUrl)) {
     try {
-      handle = await session.importModule(options.cachedModuleUrl, { invokeFactory: true });
+      handle = await session.importModule(options.cachedModuleUrl, {
+        invokeFactory: true,
+        advanceClock: false,
+      });
       moduleUrl = options.cachedModuleUrl;
     } catch {
       handle = null;
@@ -242,22 +251,29 @@ export async function createTxIdGenerator(
         "TX_ID_MODULE_NOT_FOUND",
       );
     }
-    handle = await session.importModule(moduleUrl, { invokeFactory: true });
+    handle = await session.importModule(moduleUrl, {
+      invokeFactory: true,
+      advanceClock: false,
+    });
   }
   // Prime cached keyframe/verification closures before SPA hydration removes the SVGs.
-  await handle.callAsync<string>("call", [null, "/", "GET"]);
+  await handle.callAsync<string>("call", [null, "/", "GET"], { advanceClock: false });
 
   return {
     moduleUrl,
     generate(pathOrHost: string, method: string): Promise<string> {
-      return handle.callAsync<string>("call", [null, pathOrHost, method.toUpperCase()]);
+      return handle.callAsync<string>("call", [null, pathOrHost, method.toUpperCase()], {
+        advanceClock: false,
+      });
     },
     generateForUrl(rawUrl: string | URL, method: string): Promise<string> {
       const parsed = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
       if (parsed.hostname === "jf.x.com" || parsed.hostname.endsWith(".jf.x.com")) {
-        return handle.callAsync<string>("call", [null, "jf", "PATCH"]);
+        return handle.callAsync<string>("call", [null, "jf", "PATCH"], { advanceClock: false });
       }
-      return handle.callAsync<string>("call", [null, parsed.pathname, method.toUpperCase()]);
+      return handle.callAsync<string>("call", [null, parsed.pathname, method.toUpperCase()], {
+        advanceClock: false,
+      });
     },
     async [Symbol.asyncDispose](): Promise<void> {
       await handle.dispose();

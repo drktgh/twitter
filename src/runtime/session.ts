@@ -28,6 +28,7 @@ import {
   captureNetworkSnapshot,
   detectEntryUrlFromSnapshot,
   detectEntryUrlLightweight,
+  loadLatestRuntimeDiscoveryCache,
   loadRuntimeDiscoveryCache,
   readAdaptiveBootState,
   refreshNetworkSnapshot,
@@ -63,6 +64,59 @@ function logTiming(label: string, startedMs: number, extra?: string): void {
   if (!DEBUG_TIMING()) return;
   const ms = Math.round(performance.now() - startedMs);
   process.stderr.write(`[timing] ${label}: ${ms}ms${extra ? ` (${extra})` : ""}\n`);
+}
+
+
+export interface LightweightBootHtml {
+  readonly entryUrl: string | null;
+  readonly verificationMeta: string | null;
+  readonly animSvgs: readonly string[];
+  readonly minimalHtml: string | null;
+}
+
+/**
+ * Extract the minimal SSR verification `<meta>`, `<svg id="loading-x-anim-*">`, and
+ * `entry-client*.js` URL from raw `x.com` HTML so saved-session boots can skip executing
+ * X's multi-MB SPA scripts while keeping `x-client-transaction-id` keys 100% live.
+ */
+export function extractLightweightBootHtml(html: string, origin: string): LightweightBootHtml {
+  const entryMatch =
+    /(?:src|href)=["']([^"']*entry-client[^"']*\.js(?:[?#][^"']*)?)["']/i.exec(html);
+  let entryUrl: string | null = null;
+  if (entryMatch?.[1]) {
+    try {
+      entryUrl = new URL(entryMatch[1], origin).href;
+    } catch {
+      entryUrl = entryMatch[1];
+    }
+  }
+
+  const metaMatch =
+    /<meta[^>]*name=["']twitter-site-verification["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(
+      html,
+    ) ??
+    /<meta[^>]*content=["']([^"']+)["'][^>]*name=["']twitter-site-verification["'][^>]*>/i.exec(
+      html,
+    );
+  const verificationMeta = metaMatch?.[1] ?? null;
+
+  const byId = new Map<string, string>();
+  const svgRe = /<svg[^>]*id=["'](loading-x-anim-\d+)["'][^>]*>[\s\S]*?<\/svg>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = svgRe.exec(html)) !== null) {
+    const id = m[1];
+    if (id && !byId.has(id)) {
+      byId.set(id, m[0]);
+    }
+  }
+  const animSvgs = [...byId.values()];
+
+  const minimalHtml =
+    verificationMeta && animSvgs.length > 0
+      ? `<!doctype html><html><head><meta name="twitter-site-verification" content="${verificationMeta.replace(/"/g, "&quot;")}"></head><body><div id="loading-x-anim-svgs">${animSvgs.join("")}</div></body></html>`
+      : null;
+
+  return { entryUrl, verificationMeta, animSvgs, minimalHtml };
 }
 
 export function normalizeClientLanguage(locale: string): string {
@@ -153,6 +207,7 @@ export class VirtualRuntime implements AsyncDisposable {
   private guestToken: string | null = null;
   private authenticated = false;
   private hydrated = false;
+  private fullPageLoaded = false;
   private lastSnapshot: NetworkLogSnapshot | null = null;
   private entryUrl: string | null = null;
   private cachedDiscovery: RuntimeDiscoveryCacheEntry | null = null;
@@ -340,22 +395,71 @@ export class VirtualRuntime implements AsyncDisposable {
 
     logTiming("boot.addRules", tRules, `count=${rulesToAdd.length}`);
 
-    const tGoto = performance.now();
-    const gotoRes = await session.goto(identity.origin);
-    const syncStarted = Date.now();
-    await session.clock.sync?.();
-    this.logger.debug({ phase: "goto", hostNow: syncStarted }, "virtual clock synced");
-    logTiming(
-      "boot.goto",
-      tGoto,
-      `status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`,
-    );
-    const tSnap = performance.now();
-    const lightEntryUrl = this.options.cacheDir ? await detectEntryUrlLightweight(session) : null;
-    const preCachedDiscovery =
-      this.options.cacheDir && lightEntryUrl
-        ? loadRuntimeDiscoveryCache(this.options.cacheDir, lightEntryUrl)
+    const latestCached =
+      this.options.cacheDir && !this.options.replayHar
+        ? loadLatestRuntimeDiscoveryCache(this.options.cacheDir)
         : null;
+    const canTryLightweightBoot = Boolean(
+      typeof session.fetch === "function" &&
+      latestCached?.entryUrl &&
+      latestCached?.txModuleUrl &&
+      latestCached?.bearerToken &&
+      latestCached?.guestActivatePath,
+    );
+
+    let lightEntryUrl: string | null = null;
+    let preCachedDiscovery: RuntimeDiscoveryCacheEntry | null = null;
+    let usedLightweightBoot = false;
+
+    const tGoto = performance.now();
+    if (canTryLightweightBoot && latestCached) {
+      try {
+        const htmlResp = await session.fetch(identity.origin, {
+          method: "GET",
+          destination: "document",
+          credentials: "include",
+          timeoutMs: this.options.timeoutMs,
+        });
+        if (htmlResp.ok && htmlResp.body) {
+          const extracted = extractLightweightBootHtml(htmlResp.body, identity.origin);
+          if (extracted.entryUrl === latestCached.entryUrl && extracted.minimalHtml) {
+            await session.loadHtml(extracted.minimalHtml, identity.origin);
+            await session.clock.sync?.();
+            lightEntryUrl = extracted.entryUrl;
+            preCachedDiscovery = latestCached;
+            usedLightweightBoot = true;
+            this.fullPageLoaded = false;
+            logTiming(
+              "boot.goto",
+              tGoto,
+              `lightweight=true status=${htmlResp.status} svgs=${extracted.animSvgs.length} scripts=0`,
+            );
+          }
+        }
+      } catch {
+        // Fall back to full session.goto() below.
+      }
+    }
+
+    if (!usedLightweightBoot) {
+      const gotoRes = await session.goto(identity.origin);
+      this.fullPageLoaded = true;
+      const syncStarted = Date.now();
+      await session.clock.sync?.();
+      this.logger.debug({ phase: "goto", hostNow: syncStarted }, "virtual clock synced");
+      logTiming(
+        "boot.goto",
+        tGoto,
+        `lightweight=false status=${gotoRes.status} scripts=${gotoRes.scriptsExecuted} fromCache=${gotoRes.fromCache}`,
+      );
+      lightEntryUrl = this.options.cacheDir ? await detectEntryUrlLightweight(session) : null;
+      preCachedDiscovery =
+        this.options.cacheDir && lightEntryUrl
+          ? loadRuntimeDiscoveryCache(this.options.cacheDir, lightEntryUrl)
+          : null;
+    }
+
+    const tSnap = performance.now();
     const warmBootHit = Boolean(
       preCachedDiscovery?.txModuleUrl &&
       preCachedDiscovery?.bearerToken &&
@@ -447,8 +551,27 @@ export class VirtualRuntime implements AsyncDisposable {
    * Castle's DOM snapshot and late-injected stylesheets only become available after
    * React hydration and its scheduled timers have stabilized.
    */
+  /** Upgrade a lightweight-booted session to a full `goto()` when full SPA DOM is required. */
+  async ensureFullPageLoaded(): Promise<void> {
+    if (this.fullPageLoaded || !this.session) return;
+    const tUpgrade = performance.now();
+    await this.session.goto(this.identity.origin);
+    this.fullPageLoaded = true;
+    await this.session.clock.sync?.();
+    if (this.tx) {
+      try { await this.tx[Symbol.asyncDispose](); } catch { /* ignore */ }
+      this.tx = await createTxIdGenerator(this.session, {
+        ...(this.cachedDiscovery?.txModuleUrl
+          ? { cachedModuleUrl: this.cachedDiscovery.txModuleUrl }
+          : {}),
+      });
+    }
+    logTiming("boot.upgradeFullGoto", tUpgrade);
+  }
+
   async ensureHydrated(force = false): Promise<void> {
     if (this.hydrated || !this.session) return;
+    await this.ensureFullPageLoaded();
     const tHydrate = performance.now();
     const warmCache = Boolean(
       this.cachedDiscovery?.castleSdkUrl &&
@@ -646,6 +769,7 @@ export class VirtualRuntime implements AsyncDisposable {
   /** Read live runtime feature switches exposed on `window.__INITIAL_DATA__`. */
   async readRuntimeFeatureFlags(): Promise<Record<string, unknown>> {
     const { session } = await this.ensureBooted();
+    await this.ensureFullPageLoaded();
     const raw = await session.eval<unknown>(
       "window.__INITIAL_DATA__?.featureSwitchPayload?.features ?? window.__INITIAL_STATE__?.featureSwitch?.user?.config ?? {}",
     );
@@ -744,6 +868,7 @@ export class VirtualRuntime implements AsyncDisposable {
     this.entryUrl = null;
     this.cachedDiscovery = null;
     this.hydrated = false;
+    this.fullPageLoaded = false;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
