@@ -656,7 +656,9 @@ export class TwitterClient implements AsyncDisposable {
     if ("guest" in creds) {
       await this.runtime.ensureBooted();
       await this.runtime.ensureGuestToken();
-      await this.refreshFeatureFlags().catch(() => null);
+      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
+        await this.refreshFeatureFlags().catch(() => null);
+      }
       return {
         ok: true,
         mode: "guest",
@@ -670,7 +672,9 @@ export class TwitterClient implements AsyncDisposable {
       const state = this.runtime.buildAuthStorageState(creds.authToken, creds.ct0);
       await this.runtime.applyStorageState(state);
       await this.runtime.ensureCsrfToken();
-      await this.refreshFeatureFlags().catch(() => null);
+      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
+        await this.refreshFeatureFlags().catch(() => null);
+      }
       return {
         ok: this.runtime.isAuthenticated,
         mode: "cookie",
@@ -686,7 +690,9 @@ export class TwitterClient implements AsyncDisposable {
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
       }
-      await this.refreshFeatureFlags().catch(() => null);
+      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
+        await this.refreshFeatureFlags().catch(() => null);
+      }
       return {
         ok: this.runtime.isAuthenticated,
         mode: "session",
@@ -701,7 +707,9 @@ export class TwitterClient implements AsyncDisposable {
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
       }
-      await this.refreshFeatureFlags().catch(() => null);
+      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
+        await this.refreshFeatureFlags().catch(() => null);
+      }
       return {
         ok: this.runtime.isAuthenticated,
         mode: "storage",
