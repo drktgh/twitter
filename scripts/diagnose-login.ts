@@ -379,7 +379,7 @@ async function runDiagnostic(
 
     const sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
     await using _sdkGuard: JsHandle = sdk;
-    if (variant !== "legacy-landing") {
+    if (variant === "legacy-landing") {
       await session.eval(
         `(() => {
           try {
@@ -392,7 +392,7 @@ async function runDiagnostic(
     }
     await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
-    // Sync virtual clock after SDK import/configure, then emit organic telemetry matching loginWithCastleJetfuel
+    // Sync virtual clock after SDK import/configure, then emit initial pointer telemetry before landing/passkey.
     const jitter = (base: number, spread: number): number =>
       Math.max(20, Math.round(base + (Math.random() * 2 - 1) * spread));
     await session.clock.sync?.();
@@ -400,35 +400,6 @@ async function runDiagnostic(
     await session.clock.advance(jitter(200, 35));
     await session.input.moveMouse({ to: [jitter(540, 24), jitter(410, 18)], organic: true });
     await session.clock.advance(jitter(150, 30));
-    await session.eval(
-      `(() => {
-        let inp = document.querySelector('input[name="username_or_email"]');
-        if (!inp) {
-          inp = document.createElement("input");
-          inp.type = "text";
-          inp.name = "username_or_email";
-          document.body?.appendChild(inp);
-        }
-        inp.focus?.();
-      })()`,
-    );
-    if (typeof session.input.type === "function") {
-      await session.input.type('input[name="username_or_email"]', acc.username, { organic: true });
-    } else {
-      await session.eval(
-        `(() => {
-          const inp = document.querySelector('input[name="username_or_email"]');
-          if (!inp) return;
-          inp.dispatchEvent(new Event("focus", { bubbles: false }));
-          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-          inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
-          inp.dispatchEvent(new Event("input", { bubbles: true }));
-        })()`,
-      );
-    }
-    await session.clock.advance(jitter(250, 40));
-    await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
-    await session.clock.advance(jitter(100, 25));
     await syncClockAligned(session);
     clocks.postTelemetry = await probeClock(session);
     log.debug(
@@ -506,8 +477,8 @@ async function runDiagnostic(
 
     const useLegacyLanding = variant === "legacy-landing";
     const landingUrl = useLegacyLanding
-      ? "https://jf.x.com/onboarding/web/landing"
-      : "https://jf.x.com/onboarding/web?mode=login";
+      ? "https://jf.x.com/onboarding/web?mode=login"
+      : "https://jf.x.com/onboarding/web/landing";
     const landing = await fetchJetfuelWithTrace(
       session,
       landingUrl,
@@ -527,12 +498,81 @@ async function runDiagnostic(
       },
       "jetfuel landing complete",
     );
-    if (useLegacyLanding) {
-      await session.clock.advance(450);
-    } else {
-      await sleep(450);
-      await session.clock.sync?.();
+
+    let passkeyStep: JetfuelProbeStep | undefined;
+    let passkeySessionToken: string | undefined;
+    const passkeyAction = !useLegacyLanding
+      ? landing.decoded.actions.find((a) => a.includes("passkey_one_fa"))
+      : undefined;
+    if (passkeyAction) {
+      await sleep(jitter(1100, 150));
+      await syncClockAligned(session);
+      clocks.prePasskey = await probeClock(session);
+      const passkeyUrl = passkeyAction.startsWith("http")
+        ? passkeyAction
+        : `https://jf.x.com${passkeyAction.startsWith("/") ? "" : "/"}${passkeyAction}`;
+      const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+      const passkeyCastleToken = await sdk.callAsync<string>("createRequestToken", [], {
+        stepMs: 50,
+      });
+      passkeyStep = await fetchJetfuelWithTrace(
+        session,
+        passkeyUrl,
+        "POST",
+        {
+          ...passkeyHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        {
+          form_id: "landing",
+          $castle_token: passkeyCastleToken,
+        },
+      );
+      passkeySessionToken = passkeyStep.decoded.uuids[0];
+      log.debug(
+        {
+          step: "passkey_one_fa",
+          status: passkeyStep.status,
+          elapsedMs: passkeyStep.elapsedMs,
+          bodyBytes: passkeyStep.bodyBytes,
+          hasToken: Boolean(passkeySessionToken),
+          castleLen: passkeyStep.castleToken?.length ?? 0,
+        },
+        "jetfuel passkey_one_fa complete",
+      );
     }
+
+    await session.eval(
+      `(() => {
+        let inp = document.querySelector('input[name="username_or_email"]');
+        if (!inp) {
+          inp = document.createElement("input");
+          inp.type = "text";
+          inp.name = "username_or_email";
+          document.body?.appendChild(inp);
+        }
+        inp.focus?.();
+      })()`,
+    );
+    if (typeof session.input.type === "function") {
+      await session.input.type('input[name="username_or_email"]', acc.username, { organic: true });
+    } else {
+      await session.eval(
+        `(() => {
+          const inp = document.querySelector('input[name="username_or_email"]');
+          if (!inp) return;
+          inp.dispatchEvent(new Event("focus", { bubbles: false }));
+          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+          inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`,
+      );
+    }
+    await session.clock.advance(jitter(250, 40));
+    await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
+    await session.clock.advance(jitter(100, 25));
+    await sleep(jitter(1100, 150));
+    await syncClockAligned(session);
     clocks.preBegin = await probeClock(session);
 
     const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
@@ -548,6 +588,7 @@ async function runDiagnostic(
       },
       {
         username_or_email: acc.username,
+        ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
         $castle_token: beginCastleToken,
       },
     );
@@ -618,6 +659,7 @@ async function runDiagnostic(
       },
       steps: {
         landing,
+        ...(passkeyStep ? { passkey: passkeyStep } : {}),
         begin,
       },
     };

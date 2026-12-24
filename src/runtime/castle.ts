@@ -797,58 +797,19 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   await using _sdkGuard: JsHandle = sdk;
-  // Align document location with X's /i/flow/login route before Castle initializes (matches diagnose-login baseline).
-  await session.eval(
-    `(() => {
-      try {
-        if (location.pathname === "/" || location.pathname === "") {
-          history.replaceState(null, "", "/i/flow/login");
-        }
-      } catch {}
-    })()`,
-  );
+  // Real Chrome stays on https://x.com/ throughout the Jetfuel landing -> passkey_one_fa -> begin_login flow.
   await sdk.call("configure", [{ pk: discovery.publicKey }]);
 
-  // Sync virtual clock after SDK import/configure, then emit organic pointer/typing telemetry
-  // while advancing virtual timers so Castle/React telemetry samplers run before minting.
+  // Sync virtual clock after SDK import/configure, then emit initial pointer telemetry before landing/passkey.
   const jitter = (base: number, spread: number): number =>
     Math.max(20, Math.round(base + (Math.random() * 2 - 1) * spread));
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   await session.clock.sync?.();
-  log.debug({ phase: "pre-begin", elapsedMs: loginElapsed() }, "castle clock synced");
-  log.debug({ phase: "pre-telemetry" }, "castle clock synced");
+  log.debug({ phase: "pre-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
   await session.input.moveMouse({ to: [jitter(420, 24), jitter(310, 18)], organic: true });
   await session.clock.advance(jitter(200, 35));
   await session.input.moveMouse({ to: [jitter(540, 24), jitter(410, 18)], organic: true });
   await session.clock.advance(jitter(150, 30));
-  await session.eval(
-    `(() => {
-      let inp = document.querySelector('input[name="username_or_email"]');
-      if (!inp) {
-        inp = document.createElement("input");
-        inp.type = "text";
-        inp.name = "username_or_email";
-        document.body?.appendChild(inp);
-      }
-      inp.focus?.();
-    })()`,
-  );
-  if (typeof session.input.type === "function") {
-    await session.input.type('input[name="username_or_email"]', input.username, { organic: true });
-  } else {
-    await session.eval(
-      `(() => {
-        const inp = document.querySelector('input[name="username_or_email"]');
-        if (!inp) return;
-        inp.dispatchEvent(new Event("focus", { bubbles: false }));
-        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-        inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
-        inp.dispatchEvent(new Event("input", { bubbles: true }));
-      })()`,
-    );
-  }
-  await session.clock.advance(jitter(250, 40));
-  await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
-  await session.clock.advance(jitter(100, 25));
   await syncClockAligned(session);
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
@@ -914,7 +875,7 @@ export async function loginWithCastleJetfuel(input: {
   };
 
   const tLanding = performance.now();
-  const landingUrl = "https://jf.x.com/onboarding/web?mode=login";
+  const landingUrl = "https://jf.x.com/onboarding/web/landing";
   const landing = await fetchJetfuel(
     session,
     landingUrl,
@@ -923,9 +884,70 @@ export async function loginWithCastleJetfuel(input: {
   );
   logTiming("castle.landing", tLanding, `status=${landing.status}`);
 
-  // Real wall-clock pause before begin_login, then sync virtual clock to wall clock so drift stays ~0ms.
-  await new Promise((r) => setTimeout(r, 450));
-  await session.clock.sync?.();
+  // Match real Chrome Jetfuel sequence: landing -> passkey_one_fa (form_id=landing) -> user typing -> begin_login.
+  let passkeySessionToken: string | undefined;
+  const passkeyAction = landing.actions.find((a) => a.includes("passkey_one_fa"));
+  if (passkeyAction) {
+    await sleep(jitter(1100, 150));
+    await syncClockAligned(session);
+    const tPasskey = performance.now();
+    const passkeyUrl = toFullJetfuelUrl(passkeyAction);
+    const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+    const passkeyCastleToken = await mintCastleToken();
+    const passkey = await fetchJetfuel(
+      session,
+      passkeyUrl,
+      "POST",
+      {
+        ...passkeyHeaders,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      {
+        form_id: "landing",
+        $castle_token: passkeyCastleToken,
+      },
+    );
+    passkeySessionToken = passkey.uuids[0];
+    logTiming(
+      "castle.passkey_one_fa",
+      tPasskey,
+      `status=${passkey.status} token=${Boolean(passkeySessionToken)}`,
+    );
+  }
+
+  // Emit username focus/typing + pointer telemetry between passkey_one_fa and begin_login
+  // so Castle's token accumulates interaction events between requests (matching Chrome HAR growth).
+  await session.eval(
+    `(() => {
+      let inp = document.querySelector('input[name="username_or_email"]');
+      if (!inp) {
+        inp = document.createElement("input");
+        inp.type = "text";
+        inp.name = "username_or_email";
+        document.body?.appendChild(inp);
+      }
+      inp.focus?.();
+    })()`,
+  );
+  if (typeof session.input.type === "function") {
+    await session.input.type('input[name="username_or_email"]', input.username, { organic: true });
+  } else {
+    await session.eval(
+      `(() => {
+        const inp = document.querySelector('input[name="username_or_email"]');
+        if (!inp) return;
+        inp.dispatchEvent(new Event("focus", { bubbles: false }));
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true }));
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`,
+    );
+  }
+  await session.clock.advance(jitter(250, 40));
+  await session.input.moveMouse({ to: [jitter(560, 24), jitter(470, 18)], organic: true });
+  await session.clock.advance(jitter(100, 25));
+  await sleep(jitter(1100, 150));
+  await syncClockAligned(session);
 
   const tBegin = performance.now();
   const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
@@ -941,6 +963,7 @@ export async function loginWithCastleJetfuel(input: {
     },
     {
       username_or_email: input.username,
+      ...(passkeySessionToken ? { passkey_session_token: passkeySessionToken } : {}),
       $castle_token: beginCastleToken,
     },
   );
@@ -961,6 +984,8 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   let activeSessionToken = sessionToken;
+  await sleep(jitter(600, 100));
+  await syncClockAligned(session);
   const pwUrl = "https://jf.x.com/onboarding/web/actions/login_enter_password";
   let lastStep = await fetchJetfuel(
     session,

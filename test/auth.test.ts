@@ -683,6 +683,7 @@ describe("login hygiene & step-level errors", () => {
     let homeFetched = false;
     let replaceStateCalled = false;
 
+    const passkeyUuid = "4ad22adc-700d-415d-9c09-4b2f76cb3bee";
     const sessionUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
     const lp = (s: string): Uint8Array => {
@@ -756,13 +757,20 @@ describe("login hygiene & step-level errors", () => {
         const body = typeof args[3] === "string" ? args[3] : null;
         requests.push({ url, method, body });
 
-        if (url === "https://jf.x.com/onboarding/web?mode=login") {
+        if (url === "https://jf.x.com/onboarding/web/landing") {
           return {
             status: 200,
             bodyBase64: toB64(
               lp("/onboarding/web/actions/begin_login"),
+              new Uint8Array([0x00]),
               lp("/onboarding/web/actions/passkey_one_fa"),
             ),
+          };
+        }
+        if (url === "https://jf.x.com/onboarding/web/actions/passkey_one_fa") {
+          return {
+            status: 200,
+            bodyBase64: toB64(lp("passkey_session_token"), lp(passkeyUuid)),
           };
         }
         if (url === "https://jf.x.com/onboarding/web/actions/begin_login") {
@@ -817,15 +825,17 @@ describe("login hygiene & step-level errors", () => {
       locale: "en-US",
     });
 
-    expect(replaceStateCalled).toBe(true);
+    expect(replaceStateCalled).toBe(false);
     expect(homeFetched).toBe(false);
     expect(requests.map((r) => r.url)).toEqual([
-      "https://jf.x.com/onboarding/web?mode=login",
+      "https://jf.x.com/onboarding/web/landing",
+      "https://jf.x.com/onboarding/web/actions/passkey_one_fa",
       "https://jf.x.com/onboarding/web/actions/begin_login",
       "https://jf.x.com/onboarding/web/actions/login_enter_password",
     ]);
-    expect(requests[1]?.body).not.toContain("passkey_session_token");
-    expect(requests[2]?.body).toContain(`session_token=${sessionUuid}`);
+    expect(requests[1]?.body).toContain("form_id=landing");
+    expect(requests[2]?.body).toContain(`passkey_session_token=${passkeyUuid}`);
+    expect(requests[3]?.body).toContain(`session_token=${sessionUuid}`);
     expect(res.ok).toBe(false);
     expect(res.failedStep).toBe("login_enter_password");
     expect(res.error).toContain("The password you entered is incorrect.");
@@ -916,7 +926,7 @@ describe("login hygiene & step-level errors", () => {
         const body = typeof args[3] === "string" ? args[3] : null;
         requests.push({ url, body });
 
-        if (url === "https://jf.x.com/onboarding/web?mode=login") {
+        if (url === "https://jf.x.com/onboarding/web/landing") {
           return { status: 200, bodyBase64: toB64(lp("/onboarding/web/actions/begin_login")) };
         }
         if (url === "https://jf.x.com/onboarding/web/actions/begin_login") {
@@ -1018,7 +1028,7 @@ describe("login hygiene & step-level errors", () => {
     expect(importedUrls).toContain("https://abs.twimg.com/x-web/x-web/assets/prelude-abc123.js");
     expect(seenChallenges).toEqual(["email_otp:We sent a security code to your email"]);
     expect(requests.map((r) => r.url)).toEqual([
-      "https://jf.x.com/onboarding/web?mode=login",
+      "https://jf.x.com/onboarding/web/landing",
       "https://jf.x.com/onboarding/web/actions/begin_login",
       "https://jf.x.com/onboarding/web/actions/login_enter_password",
       "https://jf.x.com/onboarding/web/actions/begin_login_acid",
