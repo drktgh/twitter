@@ -136,7 +136,11 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
       const discovered = await discoverFederatedRemote(manifestUrl);
       if (discovered) {
         remoteCatalog = discovered;
-        core.catalog.mergeOperations(discovered.operations);
+        try {
+          core.catalog.mergeOperations(discovered.operations);
+        } catch {
+          // Catalog may not be loaded yet; remoteCatalog is still retained locally.
+        }
       }
       return discovered;
     },
@@ -151,7 +155,13 @@ export function createXChatNamespace(core: ClientCore): XChatNamespace {
         wasmAsset && remoteCatalog
           ? wasmAsset.startsWith("http")
             ? wasmAsset
-            : new URL(wasmAsset.replace(/^\/+/, ""), `${remoteCatalog.publicPath}assets/`).href
+            : (() => {
+                const cleaned = wasmAsset.replace(/^\/+/, "");
+                const base = cleaned.startsWith("assets/")
+                  ? remoteCatalog.publicPath
+                  : `${remoteCatalog.publicPath}assets/`;
+                return new URL(cleaned, base).href;
+              })()
           : null;
       return {
         realms,
@@ -470,8 +480,12 @@ export function createXCallsNamespace(core: ClientCore): XCallsNamespace {
         discoverFederatedRemote(manifestUrl),
         discoverFederatedRemote(DEFAULT_XCHAT_MANIFEST_URL),
       ]);
-      if (calls) core.catalog.mergeOperations(calls.operations);
-      if (chat) core.catalog.mergeOperations(chat.operations);
+      try {
+        if (calls) core.catalog.mergeOperations(calls.operations);
+        if (chat) core.catalog.mergeOperations(chat.operations);
+      } catch {
+        // Main catalog may not be loaded yet.
+      }
       return [calls, chat];
     },
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 
@@ -207,7 +207,7 @@ function evalLiteral(node: unknown): { readonly ok: true; readonly value: Featur
     return { ok: true, value: items };
   }
   if (node.type === "ObjectExpression" && Array.isArray(node.properties)) {
-    const obj: Record<string, FeatureValue> = {};
+    const obj: Record<string, FeatureValue> = Object.create(null) as Record<string, FeatureValue>;
     for (const prop of node.properties) {
       if (!isAstNode(prop) || prop.type !== "Property") return null;
       const key = getPropertyKey(prop);
@@ -248,7 +248,10 @@ function extractDottedParts(raw: string): string[] | null {
  */
 export function extractFeatureSwitchDefaults(source: string): FeatureSwitchDefaults {
   const keys = new Set<string>();
-  const defaults: Record<string, FeatureValue> = {};
+  const defaults: Record<string, FeatureValue> = Object.create(null) as Record<
+    string,
+    FeatureValue
+  >;
 
   let ast: unknown;
   try {
@@ -352,14 +355,19 @@ export function mergeFeatureFlags(input: {
   for (const key of Object.keys(input.runtimeFlags ?? {})) allKeys.add(key);
   for (const key of Object.keys(input.overrides ?? {})) allKeys.add(key);
 
-  const flags: Record<string, FeatureFlagEntry> = {};
+  const flags: Record<string, FeatureFlagEntry> = Object.create(null) as Record<
+    string,
+    FeatureFlagEntry
+  >;
   let defaultCount = 0;
   let remoteCount = 0;
   let overrideCount = 0;
   let unsetCount = 0;
 
   for (const key of [...allKeys].sort()) {
-    const defVal = input.defaults.defaults[key];
+    const defVal = Object.hasOwn(input.defaults.defaults, key)
+      ? input.defaults.defaults[key]
+      : undefined;
     const hasOverride =
       input.overrides !== undefined && Object.prototype.hasOwnProperty.call(input.overrides, key);
     const hasRemote =
@@ -435,16 +443,18 @@ export function loadFeatureFlagsFile(path: string): FeatureFlagsSnapshot | null 
   }
 }
 
-/** Persist a feature-flags snapshot to disk. */
+/** Persist a feature-flags snapshot to disk atomically. */
 export function saveFeatureFlagsFile(path: string, snapshot: FeatureFlagsSnapshot): void {
   const fullPath = resolve(path);
   mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileSync(fullPath, JSON.stringify(snapshot, null, 2));
+  const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+  renameSync(tmpPath, fullPath);
 }
 
 /** Extract a flat `{ [flagName]: value }` map from a {@link FeatureFlagsSnapshot}. */
 export function flattenFeatureFlags(snapshot: FeatureFlagsSnapshot): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const [key, entry] of Object.entries(snapshot.flags)) {
     if (entry.value !== null && entry.value !== undefined) {
       out[key] = entry.value;

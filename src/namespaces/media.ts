@@ -92,8 +92,14 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       throwIfAborted(options.signal);
       const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
       const isVideo = options.mimeType.startsWith("video/");
-      const chunkSize =
+      const rawChunkSize =
         options.chunkSizeBytes ?? (isVideo ? DEFAULT_VIDEO_CHUNK_SIZE : DEFAULT_CHUNK_SIZE);
+      const chunkSize =
+        Number.isFinite(rawChunkSize) && rawChunkSize >= 1
+          ? Math.floor(rawChunkSize)
+          : isVideo
+            ? DEFAULT_VIDEO_CHUNK_SIZE
+            : DEFAULT_CHUNK_SIZE;
       const category = options.category ?? inferCategory(options.mimeType);
       const uploadPath = options.useV2 ? "/i/media/upload2.json" : "/i/media/upload.json";
       log.debug(
@@ -105,7 +111,11 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
         },
         "media upload INIT",
       );
-      const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+      const rawMaxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+      const maxRetries =
+        Number.isFinite(rawMaxRetries) && rawMaxRetries >= 0
+          ? Math.floor(rawMaxRetries)
+          : DEFAULT_MAX_RETRIES;
 
       const initRaw = await withRetries(
         () =>
@@ -182,13 +192,17 @@ export function createMediaNamespace(core: ClientCore): MediaNamespace {
       );
 
       let state = getPath(finalRaw, "processing_info", "state");
-      const maxPolls = options.maxPollAttempts ?? 15;
+      const rawMaxPolls = options.maxPollAttempts ?? 15;
+      const maxPolls =
+        Number.isFinite(rawMaxPolls) && rawMaxPolls >= 0 ? Math.floor(rawMaxPolls) : 15;
       for (
         let attempt = 0;
         attempt < maxPolls && (state === "pending" || state === "in_progress");
         attempt += 1
       ) {
-        const checkAfter = Number(getPath(finalRaw, "processing_info", "check_after_secs") ?? 1);
+        const rawCheckAfter = Number(getPath(finalRaw, "processing_info", "check_after_secs") ?? 1);
+        const checkAfter =
+          Number.isFinite(rawCheckAfter) && rawCheckAfter >= 0 ? rawCheckAfter : 1;
         await sleepAbortable(Math.max(100, checkAfter * 1000), options.signal);
         finalRaw = await withRetries(
           () =>

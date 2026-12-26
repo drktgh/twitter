@@ -1,5 +1,42 @@
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import type { BrowserPreset } from "@drktgh/virtual";
+
+const bridgeWreqCache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly capable: boolean }>();
+
+function scanBinaryForWreqMarkers(binPath: string): boolean {
+  const st = statSync(binPath);
+  const cached = bridgeWreqCache.get(binPath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.capable;
+  }
+  const markerA = Buffer.from("wreq_boring");
+  const markerB = Buffer.from("network-wreq");
+  const chunkSize = 256 * 1024;
+  const overlap = 32;
+  const buf = Buffer.allocUnsafe(chunkSize + overlap);
+  let capable = false;
+  const fd = openSync(binPath, "r");
+  try {
+    let carry = 0;
+    let position = 0;
+    while (position < st.size) {
+      const read = readSync(fd, buf, carry, chunkSize, position);
+      if (read <= 0) break;
+      const slice = buf.subarray(0, carry + read);
+      if (slice.includes(markerA) || slice.includes(markerB)) {
+        capable = true;
+        break;
+      }
+      position += read;
+      carry = Math.min(overlap, slice.length);
+      slice.copy(buf, 0, slice.length - carry);
+    }
+  } finally {
+    closeSync(fd);
+  }
+  bridgeWreqCache.set(binPath, { mtimeMs: st.mtimeMs, size: st.size, capable });
+  return capable;
+}
 
 /** Supported web client identity presets for dynamic X discovery and requests. */
 export type ClientIdentityPreset = "web" | "mobile-web" | "x-pro";
@@ -96,11 +133,7 @@ export function detectBridgeCapabilities(input: {
   const binPath = input.bridgeBinaryPath ?? null;
   if (binPath && existsSync(binPath)) {
     try {
-      // Scan only the first 4 MiB / marker bytes cheaply without loading giant binaries completely.
-      const raw = readFileSync(binPath);
-      const marker = Buffer.from("wreq_boring");
-      const altMarker = Buffer.from("network-wreq");
-      wreqCapable = raw.includes(marker) || raw.includes(altMarker);
+      wreqCapable = scanBinaryForWreqMarkers(binPath);
     } catch {
       wreqCapable = false;
     }

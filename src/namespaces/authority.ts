@@ -308,8 +308,14 @@ export function parseViewerStanding(
     isActiveCreator: viewerNode?.is_active_creator === true,
     hasGraduatedAccess:
       typeof userNode?.has_graduated_access === "boolean" ? userNode.has_graduated_access : null,
-    isSuspended: getPath(userNode, "privacy", "suspended") === true,
-    isProtected: getPath(userNode, "privacy", "protected") === true,
+    isSuspended:
+      getPath(userNode, "privacy", "suspended") === true ||
+      getPath(userNode, "legacy", "suspended") === true ||
+      userNode?.suspended === true,
+    isProtected:
+      getPath(userNode, "privacy", "protected") === true ||
+      getPath(userNode, "legacy", "protected") === true ||
+      userNode?.protected === true,
     isBlueVerified:
       getPath(userNode, "verification", "is_blue_verified") === true ||
       userNode?.is_blue_verified === true,

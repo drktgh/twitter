@@ -257,7 +257,12 @@ export async function createTxIdGenerator(
     });
   }
   // Prime cached keyframe/verification closures before SPA hydration removes the SVGs.
-  await handle.callAsync<string>("call", [null, "/", "GET"], { advanceClock: false });
+  try {
+    await handle.callAsync<string>("call", [null, "/", "GET"], { advanceClock: false });
+  } catch (err) {
+    await handle.dispose().catch(() => {});
+    throw err;
+  }
 
   return {
     moduleUrl,

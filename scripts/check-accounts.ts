@@ -15,20 +15,28 @@ const hasFlag = (flag: string): boolean => process.argv.includes(flag);
 const sleep = (ms: number): Promise<void> =>
   ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
 
+function parseSlots(): Set<string> | null {
+  const idx = process.argv.indexOf("--slots");
+  if (idx < 0) return null;
+  const collected: string[] = [];
+  for (let i = idx + 1; i < process.argv.length; i += 1) {
+    const tok = process.argv[i];
+    if (!tok || tok.startsWith("--")) break;
+    for (const part of tok.split(",")) {
+      const cleaned = part.trim().toUpperCase();
+      if (cleaned) collected.push(cleaned);
+    }
+  }
+  return collected.length > 0 ? new Set(collected) : null;
+}
+
 const envPath = getFlag("--env") ?? ".env";
-const slotsArg = getFlag("--slots");
 const useSession = hasFlag("--session");
 const noSave = hasFlag("--no-save");
+const freshBridge = hasFlag("--fresh-bridge");
 
 const cfg = loadArenaEnvConfig(envPath);
-const slotFilter = slotsArg
-  ? new Set(
-      slotsArg
-        .split(",")
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean),
-    )
-  : null;
+const slotFilter = parseSlots();
 const accounts = slotFilter ? cfg.accounts.filter((a) => slotFilter.has(a.slot)) : cfg.accounts;
 
 if (accounts.length === 0) {
@@ -39,7 +47,7 @@ if (accounts.length === 0) {
 }
 
 const arenaDir = resolve(cfg.arenaDir);
-const sharedBridge = createSharedVirtualTransport();
+const sharedBridge = freshBridge ? undefined : createSharedVirtualTransport();
 
 interface AccountCheckResult {
   readonly slot: string;
@@ -73,7 +81,7 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
 
   const client = new TwitterClient({
     cacheDir: ".cache",
-    virtualTransport: sharedBridge,
+    ...(sharedBridge ? { virtualTransport: sharedBridge } : {}),
   });
 
   try {
@@ -88,14 +96,14 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
     const loginStart = performance.now();
     const loginRes = useSessionFile
       ? await client.login({ sessionPath: sessionFile })
-      : useCookie
+      : useCookie && acc.authToken
         ? await client.login({
-            authToken: acc.authToken!,
+            authToken: acc.authToken,
             ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
           })
         : await client.login({
             username: acc.username,
-            password: acc.password!,
+            password: acc.password ?? "",
             ...(process.stdin.isTTY
               ? {
                   onChallenge: async (challenge) => {
@@ -122,16 +130,15 @@ async function checkAccount(acc: ArenaAccountConfig): Promise<AccountCheckResult
       );
     }
 
-    if (!useSessionFile && !noSave) {
-      mkdirSync(dirname(sessionFile), { recursive: true });
-      await client.saveSession(sessionFile);
-    }
-
     const viewerStart = performance.now();
     const standing = await client.authority.viewer();
     const viewerMs = Math.round(performance.now() - viewerStart);
 
     const healthy = Boolean(standing.userId) && !standing.isSuspended;
+    if (healthy && !useSessionFile && !noSave) {
+      mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 });
+      await client.saveSession(sessionFile);
+    }
     return {
       slot: acc.slot,
       username: acc.username,
@@ -204,7 +211,7 @@ try {
     }
   }
 } finally {
-  sharedBridge.dispose();
+  sharedBridge?.dispose();
 }
 
 const slotOrder = new Map(accounts.map((a, i) => [a.slot, i]));

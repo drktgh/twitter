@@ -72,7 +72,7 @@ const OP_NAMES: readonly [string, "query" | "mutation"][] = [
   ["bookmarksAddToFolderRemoveMutation", "mutation"],
   ["bookmarksFolderModalsEditMutation", "mutation"],
   ["bookmarksFolderModalsDeleteMutation", "mutation"],
-  ["historyClearMutation", "mutation"],
+  ["BookmarksAllDelete", "mutation"],
   ["pinnedTimelinesQuery", "query"],
   ["pinnedTimelinesManagementSheetUpdateMutation", "mutation"],
   ["immersiveTimelineQuery", "query"],
@@ -261,7 +261,7 @@ describe("Milestone 3 namespace depth", () => {
     expect(badgeCall?.headers?.["x-twitter-active-user"]).toBe("no");
     expect(calls.some((c) => c.url.includes("ListMemberAdd"))).toBe(true);
     expect(calls.some((c) => c.url.includes("bookmarkCollectionQuery"))).toBe(true);
-    expect(calls.some((c) => c.url.includes("historyClearMutation"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("BookmarksAllDelete"))).toBe(true);
     expect(calls.some((c) => c.url.includes("immersiveTimelineQuery"))).toBe(true);
     expect(calls.some((c) => c.url.includes("globalSearchTypeaheadQuery"))).toBe(true);
     expect(calls.some((c) => c.url.includes("searchSafetyReadonly"))).toBe(true);

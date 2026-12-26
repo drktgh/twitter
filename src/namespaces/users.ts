@@ -93,6 +93,8 @@ function isNumericId(value: string): boolean {
   return /^\d+$/.test(value);
 }
 
+const MAX_USER_CACHE_ENTRIES = 2_000;
+
 export function createUsersNamespace(core: ClientCore): UsersNamespace {
   const idToHandle = new Map<string, string>();
   const handleToId = new Map<string, string>();
@@ -100,6 +102,14 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
   const cacheUser = (user: User | null): User | null => {
     if (user && user.id && user.username) {
       const lower = user.username.toLowerCase();
+      if (idToHandle.size >= MAX_USER_CACHE_ENTRIES && !idToHandle.has(user.id)) {
+        const oldestId = idToHandle.keys().next().value;
+        if (oldestId !== undefined) {
+          const oldHandle = idToHandle.get(oldestId);
+          idToHandle.delete(oldestId);
+          if (oldHandle) handleToId.delete(oldHandle);
+        }
+      }
       idToHandle.set(user.id, lower);
       handleToId.set(lower, user.id);
     }
@@ -165,7 +175,15 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
     },
 
     async getById(userId, options) {
-      if (core.catalog.getOperation("setupProfileFlowSlotViewerProfileQuery")) {
+      const hasCatalogOp = (name: string): boolean => {
+        try {
+          return Boolean(core.catalog.getOperation(name));
+        } catch {
+          return false;
+        }
+      };
+
+      if (hasCatalogOp("setupProfileFlowSlotViewerProfileQuery")) {
         const raw = await core.graphql("setupProfileFlowSlotViewerProfileQuery", {
           variables: { restId: userId },
           providers: options?.providers,
@@ -176,7 +194,7 @@ export function createUsersNamespace(core: ClientCore): UsersNamespace {
         return cacheUser(node ? parseUser(node) : null);
       }
 
-      if (core.catalog.getOperation("UsersByRestIds")) {
+      if (hasCatalogOp("UsersByRestIds")) {
         const raw = await core.graphql("UsersByRestIds", {
           variables: { userIds: [userId] },
           providers: options?.providers,

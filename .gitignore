@@ -6,3 +6,4 @@ session*.json
 .env*
 .arena/
 .logs/
+examples/personal/

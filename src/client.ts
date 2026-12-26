@@ -362,7 +362,8 @@ export class TwitterClient implements AsyncDisposable {
     } else {
       const timezone =
         options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
-      const locale = options.locale ?? "en-US";
+      const locale =
+        options.locale ?? Intl.DateTimeFormat().resolvedOptions().locale ?? "en-US";
       this.runtime = new VirtualRuntime({
         browser: options.browser ?? this.identityProfile.defaultBrowser,
         identity: this.identityProfile,
@@ -393,7 +394,10 @@ export class TwitterClient implements AsyncDisposable {
       : baseTransport;
 
     if (options.catalog) {
-      this.catalogIndex = new CatalogIndex(options.catalog, { cacheDir: this.cacheDir });
+      this.catalogIndex = new CatalogIndex(
+        options.catalog,
+        options.cacheDir ? { cacheDir: this.cacheDir } : undefined,
+      );
     } else {
       const cached = loadCatalogFile(this.catalogPath);
       if (cached) {
@@ -690,9 +694,6 @@ export class TwitterClient implements AsyncDisposable {
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
       }
-      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
-        await this.refreshFeatureFlags().catch(() => null);
-      }
       return {
         ok: this.runtime.isAuthenticated,
         mode: "session",
@@ -706,9 +707,6 @@ export class TwitterClient implements AsyncDisposable {
       await this.runtime.applyStorageState(creds.storageState);
       if (this.runtime.isAuthenticated) {
         await this.runtime.ensureCsrfToken();
-      }
-      if (!this.flagsSnapshot || this.flagsSnapshot.summary.total === 0) {
-        await this.refreshFeatureFlags().catch(() => null);
       }
       return {
         ok: this.runtime.isAuthenticated,
@@ -744,7 +742,6 @@ export class TwitterClient implements AsyncDisposable {
       );
       throw new TwitterAuthError(result.error ?? "Castle + Jetfuel login failed");
     }
-    await this.refreshFeatureFlags().catch(() => null);
     this.logger.info(
       {
         mode: "credentials",
@@ -871,6 +868,7 @@ export class TwitterClient implements AsyncDisposable {
         }
       }
 
+      headers["content-type"] = "application/json";
       if (method === "GET") {
         const query: Record<string, string> = {
           variables: JSON.stringify(mergedVariables),
@@ -883,7 +881,6 @@ export class TwitterClient implements AsyncDisposable {
         }
         url = buildUrlWithQuery(baseUrl, query);
       } else {
-        headers["content-type"] = "application/json";
         body = JSON.stringify(
           isNonPersisted
             ? {

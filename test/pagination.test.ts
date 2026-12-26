@@ -44,4 +44,22 @@ describe("pagination helpers", () => {
       ),
     ).rejects.toThrow("stop paging");
   });
+
+  test("paginate stops after consecutive empty pages even when cursorBottom keeps changing", async () => {
+    let calls = 0;
+    const seenPages: Array<TimelinePage<{ readonly id: string }>> = [];
+    for await (const page of paginate(async () => {
+      calls += 1;
+      return {
+        items: [],
+        cursorTop: null,
+        cursorBottom: `changing-cursor-${calls}`,
+        raw: null,
+      };
+    })) {
+      seenPages.push(page);
+    }
+    expect(calls).toBe(2);
+    expect(seenPages.length).toBe(2);
+  });
 });

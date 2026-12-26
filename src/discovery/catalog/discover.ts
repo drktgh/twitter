@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname, join, posix, resolve } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import type { VirtualSession } from "@drktgh/virtual";
 import { parseSync } from "oxc-parser";
 import { extractModuleSpecifiersFromAst } from "../../runtime/adaptive/index.ts";
@@ -1763,10 +1763,13 @@ export function extractProviderBindings(
     return null;
   };
 
-  const bindings: Record<string, ProviderBinding> = {};
+  const bindings: Record<string, ProviderBinding> = Object.create(null) as Record<
+    string,
+    ProviderBinding
+  >;
   for (const idx of indices.values()) {
     for (const use of idx.providedUses) {
-      if (Object.prototype.hasOwnProperty.call(bindings, use.key)) continue;
+      if (Object.hasOwn(bindings, use.key)) continue;
       const modLocal = use.modId ? (idx.cjsModules.get(use.modId)?.localVars ?? null) : null;
       const binding = resolveBindingFromExpr(idx, use.expr, modLocal, use.modId, new Set());
       if (binding) {
@@ -1891,11 +1894,43 @@ export function loadCatalogFile(path: string): XApiCatalog | null {
   }
 }
 
-/** Persist a discovered catalog to disk. */
+const TRUSTED_CATALOG_HOSTS = new Set<string>([
+  "x.com",
+  "www.x.com",
+  "twitter.com",
+  "www.twitter.com",
+  "abs.twimg.com",
+  "ton.twimg.com",
+  "api.x.com",
+]);
+
+function resolveContainedPath(baseDir: string, relPath: string): string | null {
+  const base = resolve(baseDir);
+  const candidate = resolve(base, relPath.replace(/^\/+/, ""));
+  if (candidate !== base && !candidate.startsWith(`${base}${sep}`)) {
+    return null;
+  }
+  return candidate;
+}
+
+function isTrustedCatalogUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === "https:" && TRUSTED_CATALOG_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Persist a discovered catalog to disk atomically. */
 export function saveCatalogFile(path: string, catalog: XApiCatalog): void {
   const fullPath = resolve(path);
   mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileSync(fullPath, JSON.stringify(catalog, null, 2));
+  const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(catalog, null, 2), { mode: 0o600 });
+  renameSync(tmpPath, fullPath);
 }
 
 async function fetchWithTimeout(url: string): Promise<Response> {
@@ -1935,14 +1970,24 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
 
   const bundlesDir = cacheDir ? join(cacheDir, "api-bundles") : undefined;
   const createdDirs = new Set<string>();
-  const pendingWrites: Promise<void>[] = [];
   const readChunk = async (relChunk: string): Promise<string | null> => {
     const clean = relChunk.replace(/^\/+/, "");
-    const localPath = bundlesDir ? join(bundlesDir, clean) : null;
+    const localPath = bundlesDir ? resolveContainedPath(bundlesDir, clean) : null;
+    if (bundlesDir && !localPath) return null;
     if (!options.refresh && localPath && existsSync(localPath)) {
       return readFileSync(localPath, "utf8");
     }
-    const url = new URL(clean, assetBase).href;
+    let url: string;
+    try {
+      const baseObj = new URL(assetBase);
+      const resolved = new URL(clean, baseObj);
+      if (!options.fetchChunk && (resolved.origin !== baseObj.origin || !isTrustedCatalogUrl(resolved.href))) {
+        return null;
+      }
+      url = resolved.href;
+    } catch {
+      return null;
+    }
     let text: string | null = null;
     if (options.fetchChunk) {
       text = await options.fetchChunk(url);
@@ -1957,7 +2002,7 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
         mkdirSync(dir, { recursive: true });
         createdDirs.add(dir);
       }
-      pendingWrites.push(writeFile(localPath, text).catch(() => {}));
+      await writeFile(localPath, text).catch(() => {});
     }
     return text;
   };
@@ -2109,9 +2154,6 @@ export async function discoverCatalog(options: DiscoverCatalogOptions = {}): Pro
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  if (pendingWrites.length > 0) {
-    await Promise.all(pendingWrites);
-  }
 
   const providers = extractProviderBindings(providerChunks);
 

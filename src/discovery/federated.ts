@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseRelayOperations, type DiscoveredGraphQLOperation } from "./catalog/index.ts";
 
@@ -236,11 +236,38 @@ export function loadFederatedCatalogFile(path: string): FederatedRemoteCatalog |
   }
 }
 
-/** Persist a federated remote catalog to disk. */
+const SAFE_MANIFEST_ID_RE = /^[a-z0-9_-]{1,64}$/i;
+const ALLOWED_MANIFEST_HOSTS = new Set<string>(["chat.x.com", "call.x.com", "abs.twimg.com"]);
+
+function isTrustedManifestUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && ALLOWED_MANIFEST_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function resolveFederatedAssetUrl(rel: string, publicPath: string): string | null {
+  try {
+    const base = new URL(publicPath);
+    const resolved = new URL(rel, base);
+    if (resolved.protocol !== "https:" || resolved.origin !== base.origin) {
+      return null;
+    }
+    return resolved.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a federated remote catalog to disk atomically. */
 export function saveFederatedCatalogFile(path: string, catalog: FederatedRemoteCatalog): string {
   const full = resolve(path);
   mkdirSync(dirname(full), { recursive: true });
-  writeFileSync(full, JSON.stringify(catalog, null, 2));
+  const tmp = `${full}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(catalog, null, 2), { mode: 0o600 });
+  renameSync(tmp, full);
   return full;
 }
 
@@ -290,11 +317,18 @@ export async function discoverFederatedRemote(
     }
   }
 
+  if (!options.fetchJson && !isTrustedManifestUrl(manifestUrl)) {
+    return null;
+  }
+
   const manifestJson = await fetchJson(manifestUrl);
   const manifest = parseFederatedManifest(manifestJson, manifestUrl, {
     includeLocaleChunks: options.includeLocaleChunks,
   });
   if (!manifest) return null;
+  if (!options.fetchText && !manifest.trustedCdn) {
+    return null;
+  }
 
   const operations = new Map<string, DiscoveredGraphQLOperation>();
   const wsUrls = new Set<string>();
@@ -308,34 +342,64 @@ export async function discoverFederatedRemote(
 
   // Also check lazy sub-chunks referenced from `isStringUnion` (e.g., `dm-core-*.js`).
   const concurrency = Math.max(1, Math.min(24, options.concurrency ?? 12));
-  const worker = async (): Promise<void> => {
-    while (queue.length > 0 && seen.size <= 500) {
-      const rel = queue.shift();
-      if (!rel) return;
-      const url = new URL(rel, manifest.publicPath).href;
-      const src = await fetchText(url);
-      if (!src) continue;
-      scannedChunks += 1;
-
-      const signals = parseFederatedChunkSignals(src, rel);
-      for (const op of signals.relayOps) operations.set(op.name, op);
-      for (const op of signals.kotlinApolloOps) {
-        if (!operations.has(op.name)) operations.set(op.name, op);
-      }
-      for (const u of signals.wsUrls) wsUrls.add(u);
-      for (const w of signals.wasmAssets) wasmAssets.add(w);
-      for (const r of signals.juiceboxRealms) juiceboxRealms.add(r);
-      for (const s of signals.grpcServices) grpcServices.add(s);
-      for (const b of signals.batchPaths) batchPaths.add(b);
-
-      for (const m of src.matchAll(/["'`](\.\/[a-zA-Z0-9._-]+\.js)["'`]/g)) {
-        const sub = m[1];
-        if (!sub) continue;
-        const normalized = `assets/${sub.slice(2)}`;
-        if (!seen.has(normalized) && !LOCALE_CHUNK_RE.test(normalized) && seen.size < 500) {
-          seen.add(normalized);
-          queue.push(normalized);
+  let inFlight = 0;
+  const waiters: Array<() => void> = [];
+  const wakeAll = (): void => {
+    while (waiters.length > 0) waiters.pop()?.();
+  };
+  const nextChunk = async (): Promise<string | null> => {
+    while (true) {
+      if (queue.length > 0) {
+        const item = queue.shift() ?? null;
+        if (item !== null) {
+          inFlight += 1;
+          return item;
         }
+      }
+      if (inFlight === 0) return null;
+      await new Promise<void>((resolveWaiter) => {
+        waiters.push(resolveWaiter);
+      });
+    }
+  };
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const rel = await nextChunk();
+      if (!rel) return;
+      try {
+        const url = resolveFederatedAssetUrl(rel, manifest.publicPath);
+        if (!url) continue;
+        const src = await fetchText(url);
+        if (!src) continue;
+        scannedChunks += 1;
+
+        const signals = parseFederatedChunkSignals(src, rel);
+        for (const op of signals.relayOps) operations.set(op.name, op);
+        for (const op of signals.kotlinApolloOps) {
+          if (!operations.has(op.name)) operations.set(op.name, op);
+        }
+        for (const u of signals.wsUrls) wsUrls.add(u);
+        for (const w of signals.wasmAssets) wasmAssets.add(w);
+        for (const r of signals.juiceboxRealms) juiceboxRealms.add(r);
+        for (const s of signals.grpcServices) grpcServices.add(s);
+        for (const b of signals.batchPaths) batchPaths.add(b);
+
+        let added = false;
+        for (const m of src.matchAll(/["'`](\.\/[a-zA-Z0-9._-]+\.js)["'`]/g)) {
+          const sub = m[1];
+          if (!sub) continue;
+          const normalized = `assets/${sub.slice(2)}`;
+          if (!seen.has(normalized) && !LOCALE_CHUNK_RE.test(normalized) && seen.size < 500) {
+            seen.add(normalized);
+            queue.push(normalized);
+            added = true;
+          }
+        }
+        if (added) wakeAll();
+      } finally {
+        inFlight -= 1;
+        if (queue.length === 0 && inFlight === 0) wakeAll();
       }
     }
   };
@@ -359,7 +423,11 @@ export async function discoverFederatedRemote(
   };
 
   if (cacheDir) {
-    saveFederatedCatalogFile(join(cacheDir, `x-federated-${manifest.id}.json`), catalog);
+    const safeId = SAFE_MANIFEST_ID_RE.test(manifest.id) ? manifest.id : guessId;
+    saveFederatedCatalogFile(join(cacheDir, `x-federated-${safeId}.json`), catalog);
+    if (safeId !== guessId) {
+      saveFederatedCatalogFile(join(cacheDir, `x-federated-${guessId}.json`), catalog);
+    }
   }
   return catalog;
 }

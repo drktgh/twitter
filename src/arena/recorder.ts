@@ -98,11 +98,22 @@ function classifyRequest(req: TransportRequest): {
   let parsedBody: unknown;
   if (req.formFields) {
     parsedBody = redactValue(req.formFields);
-  } else if (typeof req.body === "string" && req.body.trim().startsWith("{")) {
-    try {
-      parsedBody = redactValue(JSON.parse(req.body));
-    } catch {
-      parsedBody = undefined;
+  } else if (typeof req.body === "string") {
+    const trimmed = req.body.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        parsedBody = redactValue(JSON.parse(trimmed));
+      } catch {
+        parsedBody = undefined;
+      }
+    } else if (trimmed.includes("=")) {
+      const formObj: Record<string, string> = {};
+      for (const [k, v] of new URLSearchParams(trimmed).entries()) {
+        formObj[k] = SENSITIVE_BODY_KEYS.has(k.toLowerCase())
+          ? REDACTED
+          : String(redactValue(v));
+      }
+      parsedBody = formObj;
     }
   } else if (req.body instanceof Uint8Array) {
     parsedBody = `[BINARY:${req.body.byteLength}B]`;
@@ -155,11 +166,13 @@ function safeFileSegment(key: string): string {
 export class FlightRecorder {
   readonly capturesDir: string | null;
   readonly exchanges: RecordedExchange[] = [];
+  private readonly maxExchanges: number;
   private activeScenario = "default";
   private seq = 0;
 
-  constructor(options?: { readonly capturesDir?: string | null }) {
+  constructor(options?: { readonly capturesDir?: string | null; readonly maxExchanges?: number }) {
     this.capturesDir = options?.capturesDir ? resolve(options.capturesDir) : null;
+    this.maxExchanges = Math.max(1, options?.maxExchanges ?? 2_000);
   }
 
   setScenario(name: string): void {
@@ -200,6 +213,9 @@ export class FlightRecorder {
     };
 
     this.exchanges.push(exchange);
+    if (this.exchanges.length > this.maxExchanges) {
+      this.exchanges.splice(0, this.exchanges.length - this.maxExchanges);
+    }
     if (this.capturesDir) {
       const target = join(
         this.capturesDir,
@@ -207,8 +223,8 @@ export class FlightRecorder {
         safeFileSegment(exchange.key),
         `${exchange.status}-${exchange.id}.json`,
       );
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, JSON.stringify(exchange, null, 2));
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      writeFileSync(target, JSON.stringify(exchange, null, 2), { mode: 0o600 });
     }
     return exchange;
   }

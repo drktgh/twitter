@@ -663,6 +663,124 @@ function defaultChallengeField(kind: AuthChallengeKind, fields: readonly string[
   return "challenge_response";
 }
 
+export function buildJetfuelHeaders(input: {
+  readonly locale: string;
+  readonly timezone: string;
+  readonly bearerToken: string;
+  readonly jfVersion: string;
+  readonly guestToken: string;
+  readonly txId: string;
+  readonly method: "GET" | "POST";
+}): Record<string, string> {
+  // Matches X's live Jetfuel header builder `f$()` in `df0688c3f-*.js`:
+  // both `accept-language` and `x-twitter-client-language` equal the exact lowercase locale (no q-values).
+  const jfLang = input.locale.trim().toLowerCase() || "en-us";
+  return {
+    accept: "*/*",
+    "accept-language": jfLang,
+    authorization: input.bearerToken,
+    ...(input.method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
+    origin: "https://x.com",
+    referer: "https://x.com/",
+    timezone: input.timezone,
+    "x-client-transaction-id": input.txId,
+    "x-guest-token": input.guestToken,
+    "x-jf-client-theme": "light",
+    "x-jf-v": input.jfVersion,
+    "x-twitter-active-user": "yes",
+    "x-twitter-client-language": jfLang,
+  };
+}
+
+/**
+ * Activate a fresh guest token matching Chrome's SSR inline `script[1]` (`#207` in HAR):
+ * `POST https://api.x.com/1.1/guest/activate.json` with `credentials: "omit"`,
+ * `Authorization: Bearer ...`, `origin`/`referer`, and `content-length: 0` (no cookies or `x-client-transaction-id`).
+ */
+export async function activateGuestToken(
+  session: VirtualSession,
+  guestActivatePath: string,
+  bearerToken: string,
+): Promise<string> {
+  const guestUrl = `https://api.x.com${guestActivatePath}`;
+  const guestRes = await session.eval<{
+    readonly status: number;
+    readonly guest_token?: string;
+  }>(
+    `async (url, auth) => {
+      const resp = await fetch(url, {
+        method: "POST",
+        credentials: "omit",
+        headers: {
+          authorization: auth,
+        },
+      });
+      const json = await resp.json().catch(() => ({}));
+      return { status: resp.status, guest_token: json.guest_token };
+    }`,
+    [guestUrl, bearerToken],
+    { maxWaitMs: 30_000, advanceClock: false },
+  );
+  if (!guestRes.guest_token) {
+    throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
+  }
+  await session.eval(
+    '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
+    [guestRes.guest_token],
+  );
+  return guestRes.guest_token;
+}
+
+/**
+ * Issue a CORS preflight `OPTIONS` request to `jf.x.com` before `GET /onboarding/web/landing`
+ * matching real Chrome (`#36` in HAR) so Cloudflare issues `__cf_bm` on `jf.x.com`.
+ */
+export async function warmJetfuelPreflight(
+  session: VirtualSession,
+  landingUrl: string,
+): Promise<void> {
+  if (typeof session.fetch === "function") {
+    await session
+      .fetch(landingUrl, {
+        method: "OPTIONS",
+        credentials: "omit",
+        headers: {
+          accept: "*/*",
+          "access-control-request-headers":
+            "authorization,timezone,x-client-transaction-id,x-guest-token,x-jf-client-theme,x-jf-v,x-twitter-active-user,x-twitter-client-language",
+          "access-control-request-method": "GET",
+          origin: "https://x.com",
+          referer: "https://x.com/",
+        },
+        timeoutMs: 15_000,
+      })
+      .catch(() => null);
+  }
+}
+
+/**
+ * Wait one animation frame + macrotask (`q3e()` parity in `startup-dynamic-*.js`)
+ * before invoking Castle's `createRequestToken()`.
+ */
+export async function awaitPaintBarrier(session: VirtualSession): Promise<void> {
+  await session
+    .eval(
+      `() => new Promise((resolve) => {
+        const done = () => resolve(true);
+        const timer = setTimeout(done, 80);
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => {
+            clearTimeout(timer);
+            setTimeout(done, 0);
+          });
+        }
+      })`,
+      [],
+      { stepMs: 20, maxWaitMs: 250 },
+    )
+    .catch(() => null);
+}
+
 /**
  * Execute X's dynamic Castle + Jetfuel SDUI login state machine inside `@drktgh/virtual`.
  * Never logs credentials, cookies, or minted tokens.
@@ -686,8 +804,6 @@ export async function loginWithCastleJetfuel(input: {
   const loginElapsed = startTimer();
   const { session, tx } = input;
   const initialCookies = (await session.debug.cookies()) as readonly CookieRecord[];
-  const clientLang = normalizeClientLanguage(input.locale);
-  const acceptLanguageHeader = formatAcceptLanguage(input.locale);
   const needsGuestIdWarmup = !initialCookies.some((c) => c.name === "guest_id");
   let guestToken = initialCookies.find((c) => c.name === "gt")?.value ?? "";
 
@@ -697,50 +813,29 @@ export async function loginWithCastleJetfuel(input: {
     input.cachedDiscovery?.bearerToken,
   );
 
+  // Unified cold & warm discovery sequence (never race `/?mx=2` with `guest/activate.json`
+  // or inject `gt` before Castle snapshots the DOM).
   const tCastleDiscover = performance.now();
-  let discovery: CastleDiscovery;
-  if (usedCachedCastle) {
-    discovery = await discoverCastleAndAuth(session, {
-      cachedDiscovery: input.cachedDiscovery,
-    });
-    // Warm `guest_id` and activate `gt` concurrently inside one V8 Promise.all
-    // before Castle loads/configures (preserving cookie + timeline invariants).
-    if (needsGuestIdWarmup && !guestToken) {
-      const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
-      const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.eval<{
-        readonly status: number;
-        readonly guest_token?: string;
-      }>(
-        `async (url, auth, txId, lang) => {
-          const [, resp] = await Promise.all([
-            fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null),
-            fetch(url, {
-              method: "POST",
-              credentials: "include",
-              headers: {
-                authorization: auth,
-                "x-client-transaction-id": txId,
-                "x-twitter-active-user": "yes",
-                "x-twitter-client-language": lang,
-              },
-            }),
-          ]);
-          const json = await resp.json().catch(() => ({}));
-          return { status: resp.status, guest_token: json.guest_token };
-        }`,
-        [guestUrl, discovery.bearerToken, guestTx, clientLang],
-        { maxWaitMs: 30_000, advanceClock: false },
-      );
-      if (!guestRes.guest_token) {
-        throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
-      }
-      guestToken = guestRes.guest_token;
-      await session.eval(
-        '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
-        [guestToken],
-      );
-    } else if (needsGuestIdWarmup) {
+  const discoveryOptions = usedCachedCastle
+    ? { cachedDiscovery: input.cachedDiscovery }
+    : {
+        ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+        cacheDir: input.cacheDir,
+        entryUrl: input.entryUrl,
+      };
+  let discovery: CastleDiscovery = await discoverCastleAndAuth(session, discoveryOptions);
+
+  if (needsGuestIdWarmup) {
+    if (typeof session.fetch === "function") {
+      await session
+        .fetch("https://x.com/?mx=2", {
+          method: "GET",
+          destination: "document",
+          credentials: "include",
+          timeoutMs: 15_000,
+        })
+        .catch(() => null);
+    } else {
       await session.eval(
         `async () => {
           await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
@@ -749,28 +844,6 @@ export async function loginWithCastleJetfuel(input: {
         { maxWaitMs: 15_000, advanceClock: false },
       );
     }
-  } else {
-    // Run `guest_id` cookie warm-up concurrently with in-memory bundle discovery,
-    // awaiting both before importing/configuring Castle SDK.
-    const warmupPromise = needsGuestIdWarmup
-      ? session.eval(
-          `async () => {
-            await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
-          }`,
-          [],
-          { maxWaitMs: 15_000, advanceClock: false },
-        )
-      : Promise.resolve(null);
-
-    const [, resolved] = await Promise.all([
-      warmupPromise,
-      discoverCastleAndAuth(session, {
-        ...(input.snapshot ? { snapshot: input.snapshot } : {}),
-        cacheDir: input.cacheDir,
-        entryUrl: input.entryUrl,
-      }),
-    ]);
-    discovery = resolved;
   }
 
   logTiming(
@@ -814,41 +887,20 @@ export async function loginWithCastleJetfuel(input: {
   log.debug({ phase: "post-telemetry", elapsedMs: loginElapsed() }, "castle clock synced");
 
   logTiming("castle.import+configure+telemetry", tSdk);
-  const mintCastleToken = async (): Promise<string> =>
-    sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
+  const mintCastleToken = async (): Promise<string> => {
+    await awaitPaintBarrier(session);
+    return sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
+  };
 
   if (!guestToken) {
     const existingCookies = (await session.debug.cookies()) as readonly CookieRecord[];
     guestToken = existingCookies.find((c) => c.name === "gt")?.value ?? "";
   }
   if (!guestToken) {
-    const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
-    const guestTx = await tx.generateForUrl(guestUrl, "POST");
-    const guestRes = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
-      `async (url, auth, txId, lang) => {
-        const resp = await fetch(url, {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            authorization: auth,
-            "x-client-transaction-id": txId,
-            "x-twitter-active-user": "yes",
-            "x-twitter-client-language": lang,
-          },
-        });
-        const json = await resp.json().catch(() => ({}));
-        return { status: resp.status, guest_token: json.guest_token };
-      }`,
-      [guestUrl, discovery.bearerToken, guestTx, clientLang],
-      { maxWaitMs: 30_000, advanceClock: false },
-    );
-    if (!guestRes.guest_token) {
-      throw new TwitterAuthError(`Guest token activation failed (status=${guestRes.status})`);
-    }
-    guestToken = guestRes.guest_token;
-    await session.eval(
-      '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
-      [guestToken],
+    guestToken = await activateGuestToken(
+      session,
+      discovery.guestActivatePath,
+      discovery.bearerToken,
     );
   }
 
@@ -857,25 +909,20 @@ export async function loginWithCastleJetfuel(input: {
     method: "GET" | "POST",
   ): Promise<Record<string, string>> => {
     const txId = await tx.generateForUrl(url, method);
-    return {
-      accept: "*/*",
-      "accept-language": acceptLanguageHeader,
-      authorization: discovery.bearerToken,
-      ...(method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
-      origin: "https://x.com",
-      referer: "https://x.com/",
+    return buildJetfuelHeaders({
+      locale: input.locale,
       timezone: input.timezone,
-      "x-client-transaction-id": txId,
-      "x-guest-token": guestToken,
-      "x-jf-client-theme": "light",
-      "x-jf-v": discovery.jfVersion,
-      "x-twitter-active-user": "yes",
-      "x-twitter-client-language": clientLang,
-    };
+      bearerToken: discovery.bearerToken,
+      jfVersion: discovery.jfVersion,
+      guestToken,
+      txId,
+      method,
+    });
   };
 
   const tLanding = performance.now();
   const landingUrl = "https://jf.x.com/onboarding/web/landing";
+  await warmJetfuelPreflight(session, landingUrl);
   const landing = await fetchJetfuel(
     session,
     landingUrl,
@@ -984,7 +1031,30 @@ export async function loginWithCastleJetfuel(input: {
   }
 
   let activeSessionToken = sessionToken;
-  await sleep(jitter(600, 100));
+  // Real Chrome pushes masked route `/i/jf/onboarding/web` right after `begin_login` succeeds
+  // and accumulates password-input + pointer telemetry before `login_enter_password`.
+  await session.eval(
+    `(() => {
+      try {
+        history.pushState(null, "", "/i/jf/onboarding/web");
+      } catch {}
+      let pw = document.querySelector('input[name="password"]');
+      if (!pw) {
+        pw = document.createElement("input");
+        pw.type = "password";
+        pw.name = "password";
+        document.body?.appendChild(pw);
+      }
+      pw.focus?.();
+    })()`,
+  );
+  if (typeof session.input.type === "function") {
+    await session.input.type('input[name="password"]', input.password, { organic: true });
+  }
+  await session.clock.advance(jitter(240, 40));
+  await session.input.moveMouse({ to: [jitter(550, 24), jitter(510, 18)], organic: true });
+  await session.clock.advance(jitter(120, 25));
+  await sleep(jitter(1400, 200));
   await syncClockAligned(session);
   const pwUrl = "https://jf.x.com/onboarding/web/actions/login_enter_password";
   let lastStep = await fetchJetfuel(
@@ -1029,6 +1099,8 @@ export async function loginWithCastleJetfuel(input: {
             { stepMs: 50 },
           );
           if (dispatchId) {
+            await sleep(jitter(350, 80));
+            await syncClockAligned(session);
             const preludeActionUrl = toFullJetfuelUrl(nextAction);
             lastStep = await fetchJetfuel(
               session,
@@ -1060,6 +1132,8 @@ export async function loginWithCastleJetfuel(input: {
     }
 
     if (lastStep.challengeKind === "identifier" && input.email && nextAction) {
+      await sleep(jitter(450, 100));
+      await syncClockAligned(session);
       const confirmUrl = toFullJetfuelUrl(nextAction);
       lastStep = await fetchJetfuel(
         session,
@@ -1079,7 +1153,12 @@ export async function loginWithCastleJetfuel(input: {
       continue;
     }
 
-    if (lastStep.challengeKind === "password" || !nextAction) {
+    if (
+      lastStep.challengeKind === "password" ||
+      lastStep.challengeKind === "error" ||
+      lastStep.challengeKind === "done" ||
+      !nextAction
+    ) {
       break;
     }
 
@@ -1110,6 +1189,8 @@ export async function loginWithCastleJetfuel(input: {
         ? { [defaultChallengeField(kind, lastStep.formFields)]: answer }
         : { ...answer };
 
+    await sleep(jitter(350, 80));
+    await syncClockAligned(session);
     lastStep = await fetchJetfuel(
       session,
       actionUrl,
@@ -1127,8 +1208,8 @@ export async function loginWithCastleJetfuel(input: {
     activeSessionToken = lastStep.uuids[0] ?? activeSessionToken;
   }
 
-  // Warm `/home` only after authentication succeeded so `ct0` / `twid` CSRF cookies are issued
-  // without masking failed password/challenge responses.
+  // Warm `/home` as a full document navigation matching Chrome HAR `#61`
+  // (`referer: https://x.com/i/jf/onboarding/web`, NO `x-client-transaction-id`).
   const postLoginCookies = (await session.debug.cookies()) as readonly CookieRecord[];
   const hasAuthCookie = postLoginCookies.some((c) => c.name === "auth_token" && Boolean(c.value));
   if (
@@ -1136,18 +1217,28 @@ export async function loginWithCastleJetfuel(input: {
     !lastStep.error &&
     (hasAuthCookie || lastStep.challengeKind === "done")
   ) {
-    const homeTx = await tx.generateForUrl("https://x.com/home", "GET");
-    await session.eval(
-      `async (txId) => {
-        await fetch("https://x.com/home", {
+    if (typeof session.fetch === "function") {
+      await session
+        .fetch("https://x.com/home", {
           method: "GET",
+          destination: "document",
           credentials: "include",
-          headers: { "x-client-transaction-id": txId },
-        }).catch(() => null);
-      }`,
-      [homeTx],
-      { maxWaitMs: 15_000, advanceClock: false },
-    );
+          headers: { referer: "https://x.com/i/jf/onboarding/web" },
+          timeoutMs: 15_000,
+        })
+        .catch(() => null);
+    } else {
+      await session.eval(
+        `async () => {
+          await fetch("https://x.com/home", {
+            method: "GET",
+            credentials: "include",
+          }).catch(() => null);
+        }`,
+        [],
+        { maxWaitMs: 15_000, advanceClock: false },
+      );
+    }
   }
 
   const cookies = (await session.debug.cookies()) as readonly CookieRecord[];

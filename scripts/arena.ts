@@ -8,21 +8,28 @@ function getFlag(flag: string): string | undefined {
 
 const hasFlag = (flag: string): boolean => process.argv.includes(flag);
 
+function parseSlots(): Set<string> | null {
+  const idx = process.argv.indexOf("--slots");
+  if (idx < 0) return null;
+  const collected: string[] = [];
+  for (let i = idx + 1; i < process.argv.length; i += 1) {
+    const tok = process.argv[i];
+    if (!tok || tok.startsWith("--")) break;
+    for (const part of tok.split(",")) {
+      const cleaned = part.trim().toUpperCase();
+      if (cleaned) collected.push(cleaned);
+    }
+  }
+  return collected.length > 0 ? new Set(collected) : null;
+}
+
 const envPath = getFlag("--env") ?? ".env";
 const suiteArg = getFlag("--suite");
-const slotsArg = getFlag("--slots");
 const readOnly = hasFlag("--read-only");
 const dryRun = hasFlag("--dry-run");
 
 const cfg = loadArenaEnvConfig(envPath);
-const slotFilter = slotsArg
-  ? new Set(
-      slotsArg
-        .split(",")
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean),
-    )
-  : null;
+const slotFilter = parseSlots();
 const selectedAccounts = slotFilter
   ? cfg.accounts.filter((a) => slotFilter.has(a.slot))
   : cfg.accounts;
@@ -71,6 +78,6 @@ for (const scenario of report.scenarios) {
   }
 }
 
-if (report.summary.failed > 0) {
+if (report.summary.failed > 0 || (report.loginErrors.length > 0 && report.accounts.length === 0)) {
   process.exitCode = 1;
 }

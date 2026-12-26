@@ -125,7 +125,7 @@ export function createBookmarksNamespace(core: ClientCore): BookmarksNamespace {
     },
 
     clearAll() {
-      return core.graphql("historyClearMutation", {
+      return core.graphql(["BookmarksAllDelete", "BookmarkAllDelete"], {
         method: "POST",
         requireAuth: true,
         variables: {},

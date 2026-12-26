@@ -49,21 +49,26 @@ export async function deriveSharedAesKey(
     privateKey,
     256,
   );
-  const hkdfKey = await crypto.subtle.importKey("raw", secretBits, "HKDF", false, ["deriveKey"]);
-  const salt = options.salt ?? new Uint8Array(32);
-  const info = options.info ?? new TextEncoder().encode("xchat-e2ee-v1");
-  return crypto.subtle.deriveKey(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt: toArrayBuffer(salt),
-      info: toArrayBuffer(info),
-    },
-    hkdfKey,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+  const secretView = new Uint8Array(secretBits);
+  try {
+    const hkdfKey = await crypto.subtle.importKey("raw", secretBits, "HKDF", false, ["deriveKey"]);
+    const salt = options.salt ?? new Uint8Array(32);
+    const info = options.info ?? new TextEncoder().encode("xchat-e2ee-v1");
+    return await crypto.subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: toArrayBuffer(salt),
+        info: toArrayBuffer(info),
+      },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+  } finally {
+    secretView.fill(0);
+  }
 }
 
 /** Encrypt plaintext with AES-256-GCM using a fresh 12-byte random IV. */
@@ -76,6 +81,7 @@ export async function encryptAesGcm(
   const params: AesGcmParams = {
     name: "AES-GCM",
     iv: toArrayBuffer(iv),
+    tagLength: 128,
     ...(aad ? { additionalData: toArrayBuffer(aad) } : {}),
   };
   const ct = await crypto.subtle.encrypt(params, key, toArrayBuffer(plaintext));
@@ -89,9 +95,16 @@ export async function decryptAesGcm(
   ciphertext: Uint8Array,
   aad?: Uint8Array,
 ): Promise<Uint8Array> {
+  if (iv.byteLength !== 12) {
+    throw new RangeError(`AES-GCM IV must be 12 bytes, got ${iv.byteLength}`);
+  }
+  if (ciphertext.byteLength < 16) {
+    throw new RangeError("AES-GCM ciphertext shorter than 16-byte authentication tag");
+  }
   const params: AesGcmParams = {
     name: "AES-GCM",
     iv: toArrayBuffer(iv),
+    tagLength: 128,
     ...(aad ? { additionalData: toArrayBuffer(aad) } : {}),
   };
   const pt = await crypto.subtle.decrypt(params, key, toArrayBuffer(ciphertext));
@@ -100,7 +113,15 @@ export async function decryptAesGcm(
 
 /** Encode an unsigned integer as a base-128 protobuf varint. */
 export function encodeVarint(value: bigint | number): Uint8Array {
-  let n = typeof value === "bigint" ? value : BigInt(Math.max(0, Math.trunc(value)));
+  let n: bigint;
+  if (typeof value === "bigint") {
+    n = value;
+  } else {
+    if (!Number.isFinite(value) || value < 0 || !Number.isSafeInteger(value)) {
+      throw new RangeError("Protobuf varint must be a non-negative safe integer");
+    }
+    n = BigInt(value);
+  }
   if (n < 0n) {
     throw new RangeError("Protobuf varint must be non-negative");
   }
@@ -151,10 +172,15 @@ function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
+const MAX_PROTO_FIELDS = 100_000;
+
 /** Encode protobuf wire fields (varint wire type 0 and length-delimited wire type 2). */
 export function encodeProtoFields(fields: readonly ProtoFieldValue[]): Uint8Array {
   const parts: Uint8Array[] = [];
   for (const field of fields) {
+    if (!Number.isInteger(field.fieldNumber) || field.fieldNumber < 1) {
+      throw new RangeError(`Invalid protobuf field number: ${field.fieldNumber}`);
+    }
     const tag = (BigInt(field.fieldNumber) << 3n) | BigInt(field.wireType);
     parts.push(encodeVarint(tag));
     if (field.wireType === 0) {
@@ -173,9 +199,16 @@ export function decodeProtoFields(bytes: Uint8Array): readonly ProtoFieldValue[]
   let offset = 0;
 
   while (offset < bytes.byteLength) {
+    if (fields.length >= MAX_PROTO_FIELDS) {
+      throw new RangeError(`Protobuf field limit exceeded (${MAX_PROTO_FIELDS})`);
+    }
     const tagDec = decodeVarint(bytes, offset);
     offset = tagDec.nextOffset;
-    const fieldNumber = Number(tagDec.value >> 3n);
+    const fieldNumberBig = tagDec.value >> 3n;
+    if (fieldNumberBig < 1n || fieldNumberBig > 0x1fffffffn) {
+      throw new RangeError(`Invalid protobuf field number: ${fieldNumberBig}`);
+    }
+    const fieldNumber = Number(fieldNumberBig);
     const wireType = Number(tagDec.value & 0x7n);
 
     if (wireType === 0) {
@@ -184,16 +217,23 @@ export function decodeProtoFields(bytes: Uint8Array): readonly ProtoFieldValue[]
       fields.push({ fieldNumber, wireType: 0, value: valDec.value });
     } else if (wireType === 2) {
       const lenDec = decodeVarint(bytes, offset);
-      const len = Number(lenDec.value);
       offset = lenDec.nextOffset;
-      if (offset + len > bytes.byteLength) {
+      const remaining = BigInt(bytes.byteLength - offset);
+      if (lenDec.value > remaining) {
         throw new RangeError("Truncated protobuf length-delimited field");
       }
+      const len = Number(lenDec.value);
       fields.push({ fieldNumber, wireType: 2, value: bytes.slice(offset, offset + len) });
       offset += len;
     } else if (wireType === 1) {
+      if (offset + 8 > bytes.byteLength) {
+        throw new RangeError("Truncated protobuf fixed64 field");
+      }
       offset += 8;
     } else if (wireType === 5) {
+      if (offset + 4 > bytes.byteLength) {
+        throw new RangeError("Truncated protobuf fixed32 field");
+      }
       offset += 4;
     } else {
       throw new RangeError(`Unsupported protobuf wire type: ${wireType}`);
@@ -205,8 +245,9 @@ export function decodeProtoFields(bytes: Uint8Array): readonly ProtoFieldValue[]
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i] ?? 0);
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
 }
@@ -237,8 +278,13 @@ export function rawEcdsaToDer(rawSignature: Uint8Array): Uint8Array {
   if (rawSignature.byteLength !== 64) {
     throw new RangeError(`Expected 64-byte ECDSA P-256 signature, got ${rawSignature.byteLength}`);
   }
-  const r = encodeAsn1Int(rawSignature.subarray(0, 32));
-  const s = encodeAsn1Int(rawSignature.subarray(32, 64));
+  const rRaw = rawSignature.subarray(0, 32);
+  const sRaw = rawSignature.subarray(32, 64);
+  if (rRaw.every((b) => b === 0) || sRaw.every((b) => b === 0)) {
+    throw new RangeError("Invalid all-zero ECDSA signature component");
+  }
+  const r = encodeAsn1Int(rRaw);
+  const s = encodeAsn1Int(sRaw);
   const bodyLen = r.byteLength + s.byteLength;
   const der = new Uint8Array(2 + bodyLen);
   der[0] = 0x30;

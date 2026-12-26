@@ -152,8 +152,8 @@ export async function callGrpcWeb(
   const headerStatusRaw = getHeaderCI(resp.headers, "grpc-status");
   const headerMsgRaw = getHeaderCI(resp.headers, "grpc-message");
 
-  // Decode body bytes (latin1/utf8 fallback for text transport responses).
-  const bytes = new TextEncoder().encode(resp.text);
+  // Prefer raw binary response bytes to avoid UTF-8 corruption of gRPC-Web frame headers/protobufs.
+  const bytes = resp.bytes ?? new TextEncoder().encode(resp.text);
   const decoded = decodeGrpcWebFrames(bytes);
 
   const effectiveStatus =

@@ -57,37 +57,75 @@ export const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
 export const REDACTED = "[REDACTED]";
 export const REDACTED_EMAIL = "[REDACTED_EMAIL]";
 export const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const BEARER_RE = /\bBearer\s+[A-Za-z0-9%._~+/=-]{16,}/gi;
+const COOKIE_SECRET_RE =
+  /\b(auth_token|ct0|kdt|att|twid|oauth_token|password|passwd|secret|access_token|refresh_token)=[^;\s&"']+/gi;
+
+function redactFreeText(text: string): string {
+  return text
+    .replace(EMAIL_RE, REDACTED_EMAIL)
+    .replace(BEARER_RE, `Bearer ${REDACTED}`)
+    .replace(COOKIE_SECRET_RE, `$1=${REDACTED}`);
+}
 
 /** Header names whose values are always redacted in structured logs and recordings. */
 export const SENSITIVE_HEADER_KEYS: ReadonlySet<string> = new Set<string>([
   "authorization",
+  "proxy-authorization",
   "cookie",
   "set-cookie",
+  "x-api-key",
   "x-csrf-token",
   "x-guest-token",
   "x-xp-auth-token",
   "x-xp-forwarded-with",
+  "x-twitter-auth-type",
   "x-twitter-session-signature",
+  "x-twitter-session-tokenhash",
   "x-client-transaction-id",
 ]);
 
 /** Object/JSON keys whose values are always redacted in structured logs and recordings. */
 export const SENSITIVE_BODY_KEYS: ReadonlySet<string> = new Set<string>([
   "password",
+  "passwd",
+  "pwd",
   "auth_token",
   "ct0",
+  "kdt",
+  "att",
+  "twid",
+  "guest_id",
+  "personalization_id",
   "token",
+  "flow_token",
+  "$castle_token",
+  "castle_token",
+  "passkey_session_token",
   "secret",
   "email",
   "email_address",
   "phone",
   "phone_number",
+  "verification_code",
+  "otp",
+  "pin",
+  "recovery_code",
+  "backup_code",
   "ip",
   "ip_address",
   "stream_jwt",
   "ice_credential",
+  "turn_password",
+  "turn_username",
   "cookie",
   "oauth_token",
+  "csrf_token",
+  "bearer",
+  "api_key",
+  "apikey",
+  "credential",
+  "credentials",
   "jwt",
   "session_token",
   "access_token",
@@ -106,7 +144,7 @@ export function redactHeaders(
   if (!headers) return out;
   for (const [k, v] of Object.entries(headers)) {
     const lower = k.toLowerCase();
-    out[lower] = SENSITIVE_HEADER_KEYS.has(lower) ? REDACTED : v.replace(EMAIL_RE, REDACTED_EMAIL);
+    out[lower] = SENSITIVE_HEADER_KEYS.has(lower) ? REDACTED : redactFreeText(v);
   }
   return out;
 }
@@ -115,7 +153,7 @@ export function redactHeaders(
 export function redactValue(value: unknown, depth = 0): unknown {
   if (depth > 16 || value === null || value === undefined) return value;
   if (typeof value === "string") {
-    return value.replace(EMAIL_RE, REDACTED_EMAIL);
+    return redactFreeText(value);
   }
   if (typeof value !== "object") return value;
   if (value instanceof Uint8Array) {
@@ -155,13 +193,13 @@ export function serializeError(err: unknown): Record<string, unknown> {
   };
   const out: Record<string, unknown> = {
     name: err.name,
-    message: err.message.replace(EMAIL_RE, REDACTED_EMAIL),
+    message: redactFreeText(err.message),
   };
   if (extra.code !== undefined) out.code = extra.code;
   if (extra.status !== undefined) out.status = extra.status;
-  if (typeof extra.url === "string") out.url = extra.url;
+  if (typeof extra.url === "string") out.url = redactFreeText(extra.url.split("?")[0] ?? extra.url);
   if (extra.rateLimit !== undefined) out.rateLimit = redactValue(extra.rateLimit);
-  if (err.stack) out.stack = err.stack;
+  if (err.stack) out.stack = redactFreeText(err.stack);
   if (extra.cause !== undefined) out.cause = serializeError(extra.cause);
   return out;
 }
@@ -281,7 +319,7 @@ export function createLogger(options: CreateLoggerOptions = {}): TwitterLogger {
       }
       if (filePath) {
         try {
-          appendFileSync(filePath, `${safeStringify(record)}\n`, "utf8");
+          appendFileSync(filePath, `${safeStringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
         } catch {
           // Never crash runtime requests because a log file failed to append.
         }
@@ -289,9 +327,9 @@ export function createLogger(options: CreateLoggerOptions = {}): TwitterLogger {
       if (emitConsole) {
         const line = format === "json" ? safeStringify(record) : formatPrettyLine(record);
         if (lvl === "error" || lvl === "warn") {
-          console.error(line);
+          process.stderr.write(`${line}\n`);
         } else {
-          console.log(line);
+          process.stdout.write(`${line}\n`);
         }
       }
     };

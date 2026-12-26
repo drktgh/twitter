@@ -3,16 +3,19 @@ import type { CookieRecord, JsHandle, NetworkLogEntry, VirtualSession } from "@d
 import { loadArenaEnvConfig, type ArenaAccountConfig } from "../src/arena/index.ts";
 import { createLogger, noopLogger, parseLogLevel, type TwitterLogger } from "../src/logger.ts";
 import {
+  activateGuestToken,
+  awaitPaintBarrier,
+  buildJetfuelHeaders,
   decodeJetfuelResponse,
   discoverCastleAndAuth,
   importCastleHandle,
+  warmJetfuelPreflight,
   type JetfuelDecodedStep,
 } from "../src/runtime/castle.ts";
+import { refreshNetworkSnapshot } from "../src/runtime/adaptive/index.ts";
 import { resolveClientIdentity } from "../src/runtime/identities.ts";
 import {
   createSharedVirtualTransport,
-  formatAcceptLanguage,
-  normalizeClientLanguage,
   syncClockAligned,
   VirtualRuntime,
   type VirtualRuntimeOptions,
@@ -202,9 +205,11 @@ function redactHeaders(headers: Record<string, string>): Record<string, string> 
     } else if (
       lk === "x-csrf-token" ||
       lk === "x-guest-token" ||
-      lk === "x-client-transaction-id"
+      lk === "x-client-transaction-id" ||
+      lk === "cookie" ||
+      lk === "proxy-authorization"
     ) {
-      out[k] = `<len=${v.length} prefix=${v.slice(0, 8)}...>`;
+      out[k] = `<redacted len=${v.length}>`;
     } else {
       out[k] = v;
     }
@@ -311,10 +316,8 @@ async function runDiagnostic(
   log: TwitterLogger = noopLogger,
 ): Promise<DiagnosticRun> {
   const started = performance.now();
-  const locale = "en-US";
+  const locale = Intl.DateTimeFormat().resolvedOptions().locale ?? "en-US";
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
-  const clientLang = normalizeClientLanguage(locale);
-  const fullLocaleHeader = locale.toLowerCase();
 
   const runtimeOpts: VirtualRuntimeOptions = {
     browser: resolveClientIdentity("web").defaultBrowser,
@@ -356,7 +359,7 @@ async function runDiagnostic(
       cachedDiscovery?.bearerToken,
     );
 
-    const discovery = await discoverCastleAndAuth(
+    let discovery = await discoverCastleAndAuth(
       session,
       usedCachedCastle
         ? { cachedDiscovery }
@@ -368,16 +371,42 @@ async function runDiagnostic(
     );
 
     if (needsGuestIdWarmup) {
-      await session.eval(
-        `async () => {
-          await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
-        }`,
-        [],
-        { maxWaitMs: 15_000, advanceClock: false },
-      );
+      if (typeof session.fetch === "function") {
+        await session
+          .fetch("https://x.com/?mx=2", {
+            method: "GET",
+            destination: "document",
+            credentials: "include",
+            timeoutMs: 15_000,
+          })
+          .catch(() => null);
+      } else {
+        await session.eval(
+          `async () => {
+            await fetch("https://x.com/?mx=2", { method: "GET", credentials: "include" }).catch(() => null);
+          }`,
+          [],
+          { maxWaitMs: 15_000, advanceClock: false },
+        );
+      }
     }
 
-    const sdk: JsHandle = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+    let sdk: JsHandle;
+    if (usedCachedCastle) {
+      try {
+        sdk = await importCastleHandle(session, discovery.sdkUrl);
+      } catch {
+        const refreshed = await refreshNetworkSnapshot(session, runtime.networkSnapshot);
+        discovery = await discoverCastleAndAuth(session, {
+          snapshot: refreshed,
+          cacheDir: runtime.cacheDirPath,
+          entryUrl: runtime.discoveredEntryUrl,
+        });
+        sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+      }
+    } else {
+      sdk = await importCastleHandle(session, discovery.sdkUrl, discovery.sdkBody);
+    }
     await using _sdkGuard: JsHandle = sdk;
     if (variant === "legacy-landing") {
       await session.eval(
@@ -412,36 +441,11 @@ async function runDiagnostic(
       guestToken = existingCookies.find((c) => c.name === "gt")?.value ?? "";
     }
     if (!guestToken) {
-      const guestUrl = `https://api.x.com${discovery.guestActivatePath}`;
-      const guestTx = await tx.generateForUrl(guestUrl, "POST");
-      const guestRes = await session.eval<{
-        readonly status: number;
-        readonly guest_token?: string;
-      }>(
-        `async (url, auth, txId, lang) => {
-          const resp = await fetch(url, {
-            method: "POST",
-            credentials: "include",
-            headers: {
-              authorization: auth,
-              "x-client-transaction-id": txId,
-              "x-twitter-active-user": "yes",
-              "x-twitter-client-language": lang,
-            },
-          });
-          const json = await resp.json().catch(() => ({}));
-          return { status: resp.status, guest_token: json.guest_token };
-        }`,
-        [guestUrl, discovery.bearerToken, guestTx, clientLang],
-        { maxWaitMs: 30_000, advanceClock: false },
+      guestToken = await activateGuestToken(
+        session,
+        discovery.guestActivatePath,
+        discovery.bearerToken,
       );
-      guestToken = guestRes.guest_token ?? "";
-      if (guestToken) {
-        await session.eval(
-          '(gt) => { document.cookie = "gt=" + encodeURIComponent(gt) + "; domain=.x.com; path=/; secure"; }',
-          [guestToken],
-        );
-      }
     }
 
     const cookiesBeforeLanding = summarizeCookies(
@@ -452,33 +456,23 @@ async function runDiagnostic(
       url: string,
       method: "GET" | "POST",
     ): Promise<Record<string, string>> => {
-      const [cookiesNow, txId] = await Promise.all([
-        session.debug.cookies() as Promise<readonly CookieRecord[]>,
-        tx.generateForUrl(url, method),
-      ]);
-      const ct0Now = cookiesNow.find((c) => c.name === "ct0")?.value;
-      return {
-        accept: "*/*",
-        "accept-language": formatAcceptLanguage(locale),
-        authorization: discovery.bearerToken,
-        ...(method === "GET" ? { "cache-control": "no-cache", pragma: "no-cache" } : {}),
-        origin: "https://x.com",
-        referer: "https://x.com/",
+      const txId = await tx.generateForUrl(url, method);
+      return buildJetfuelHeaders({
+        locale,
         timezone,
-        "x-client-transaction-id": txId,
-        ...(ct0Now ? { "x-csrf-token": ct0Now } : {}),
-        "x-guest-token": guestToken,
-        "x-jf-client-theme": "light",
-        "x-jf-v": discovery.jfVersion,
-        "x-twitter-active-user": "yes",
-        "x-twitter-client-language": clientLang,
-      };
+        bearerToken: discovery.bearerToken,
+        jfVersion: discovery.jfVersion,
+        guestToken,
+        txId,
+        method,
+      });
     };
 
     const useLegacyLanding = variant === "legacy-landing";
     const landingUrl = useLegacyLanding
       ? "https://jf.x.com/onboarding/web?mode=login"
       : "https://jf.x.com/onboarding/web/landing";
+    await warmJetfuelPreflight(session, landingUrl);
     const landing = await fetchJetfuelWithTrace(
       session,
       landingUrl,
@@ -512,6 +506,7 @@ async function runDiagnostic(
         ? passkeyAction
         : `https://jf.x.com${passkeyAction.startsWith("/") ? "" : "/"}${passkeyAction}`;
       const passkeyHeaders = await baseHeaders(passkeyUrl, "POST");
+      await awaitPaintBarrier(session);
       const passkeyCastleToken = await sdk.callAsync<string>("createRequestToken", [], {
         stepMs: 50,
       });
@@ -577,6 +572,7 @@ async function runDiagnostic(
 
     const beginUrl = "https://jf.x.com/onboarding/web/actions/begin_login";
     const beginHeaders = await baseHeaders(beginUrl, "POST");
+    await awaitPaintBarrier(session);
     const beginCastleToken = await sdk.callAsync<string>("createRequestToken", [], { stepMs: 50 });
     const begin = await fetchJetfuelWithTrace(
       session,
@@ -668,31 +664,60 @@ async function runDiagnostic(
   }
 }
 
+const outLine = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
+
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const sanitizeDecodedToken = (token: string): string =>
+  token.replace(UUID_RE, "<uuid>").replace(EMAIL_RE, "<email>");
+
+function sanitizeRunForExport(run: DiagnosticRun): DiagnosticRun {
+  const scrubStep = (step: JetfuelProbeStep): JetfuelProbeStep => ({
+    ...step,
+    decoded: {
+      ...step.decoded,
+      uuids: step.decoded.uuids.map(() => "<uuid>"),
+      tokens: step.decoded.tokens.map(sanitizeDecodedToken),
+      ...(step.decoded.preludeSdkKey ? { preludeSdkKey: "<redacted>" } : {}),
+    },
+  });
+  return {
+    ...run,
+    steps: {
+      landing: scrubStep(run.steps.landing),
+      ...(run.steps.passkey ? { passkey: scrubStep(run.steps.passkey) } : {}),
+      begin: scrubStep(run.steps.begin),
+    },
+  };
+}
+
 function printRun(run: DiagnosticRun): void {
   const status = run.ok ? "PASS" : "FAIL";
-  console.log(
+  outLine(
     `\n=== [${status}] Slot ${run.slot} @${run.username} (variant=${run.variant}, ${run.totalMs}ms) ===`,
   );
-  if (run.error) console.log(`  error: ${run.error}`);
-  console.log(
+  if (run.error) outLine(`  error: ${run.error}`);
+  outLine(
     `  username: len=${run.usernameMeta.length} whitespace=${run.usernameMeta.hasWhitespace} nonAscii=${run.usernameMeta.nonAscii}`,
   );
-  console.log(
+  outLine(
     `  discovery: cached=${run.discovery.cachedHit} jfV=${run.discovery.jfVersion} pk=${run.discovery.castlePublicKey} warmup=${run.discovery.usedGuestIdWarmup}`,
   );
-  console.log(
+  outLine(
     `  dom: ready=${run.domAfterHydrate.readyState} scripts=${run.domAfterHydrate.scripts} css=${run.domAfterHydrate.stylesheets} bodyLen=${run.domAfterHydrate.bodyHtmlLen}`,
   );
-  console.log(
+  outLine(
     `  clocks (driftMs): boot=${run.clocks.postBoot?.driftMs} hydrate=${run.clocks.postHydrate?.driftMs} telemetry=${run.clocks.postTelemetry?.driftMs} prePasskey=${run.clocks.prePasskey?.driftMs} preBegin=${run.clocks.preBegin?.driftMs}`,
   );
-  console.log(`  cookiesBeforeLanding: ${run.cookiesBeforeLanding.join(", ")}`);
-  console.log(`  cookiesAfterBegin:    ${run.cookiesAfterBegin.join(", ")}`);
-  console.log(
+  outLine(`  cookiesBeforeLanding: ${run.cookiesBeforeLanding.join(", ")}`);
+  outLine(`  cookiesAfterBegin:    ${run.cookiesAfterBegin.join(", ")}`);
+  outLine(
     `  network: total=${run.networkSummary.total} blocked=${run.networkSummary.blocked} non2xx=${run.networkSummary.non2xx}`,
   );
   if (run.networkSummary.non2xxSamples.length > 0) {
-    console.log(`  non2xxSamples: ${run.networkSummary.non2xxSamples.join(" | ")}`);
+    outLine(`  non2xxSamples: ${run.networkSummary.non2xxSamples.join(" | ")}`);
   }
 
   for (const [label, step] of [
@@ -700,24 +725,24 @@ function printRun(run: DiagnosticRun): void {
     ...(run.steps.passkey ? ([["passkey_one_fa", run.steps.passkey]] as const) : []),
     ["begin_login", run.steps.begin],
   ] as const) {
-    console.log(
+    outLine(
       `  [${label}] status=${step.status} bytes=${step.bodyBytes} elapsed=${step.elapsedMs}ms kind=${step.decoded.challengeKind} uuids=${step.decoded.uuids.length} actions=${step.decoded.actions.join(",") || "(none)"}`,
     );
     if (step.castleToken) {
-      console.log(
+      outLine(
         `    castleToken: len=${step.castleToken.length} prefix=${step.castleToken.prefix || "(none)"} payloadLen=${step.castleToken.payloadLen} bytes=${step.castleToken.decodedBytes} b64url=${step.castleToken.validBase64Url} hdr=[${step.castleToken.headerHex}]`,
       );
     }
     if (step.formSummary) {
-      console.log(`    form: ${JSON.stringify(step.formSummary)}`);
+      outLine(`    form: ${JSON.stringify(step.formSummary)}`);
     }
     if (Object.keys(step.responseHeaders).length > 0) {
-      console.log(`    respHeaders: ${JSON.stringify(step.responseHeaders)}`);
+      outLine(`    respHeaders: ${JSON.stringify(step.responseHeaders)}`);
     }
     if (label === "begin_login") {
-      console.log(`    reqHeaders:  ${JSON.stringify(step.requestHeaders)}`);
-      console.log(
-        `    decodedTokens (${step.decoded.tokens.length}): ${JSON.stringify(step.decoded.tokens.slice(0, 25))}`,
+      outLine(`    reqHeaders:  ${JSON.stringify(step.requestHeaders)}`);
+      outLine(
+        `    decodedTokens (${step.decoded.tokens.length}): ${JSON.stringify(step.decoded.tokens.slice(0, 25).map(sanitizeDecodedToken))}`,
       );
     }
   }
@@ -725,9 +750,9 @@ function printRun(run: DiagnosticRun): void {
 
 function printComparison(runs: readonly DiagnosticRun[]): void {
   if (runs.length < 2) return;
-  console.log("\n=== SIDE-BY-SIDE SUMMARY ===");
+  outLine("\n=== SIDE-BY-SIDE SUMMARY ===");
   for (const r of runs) {
-    console.log(
+    outLine(
       `  ${r.slot}/${r.variant.padEnd(12)} @${r.username.padEnd(13)} -> ${r.ok ? "PASS" : "FAIL"} | ` +
         `beginStatus=${r.steps.begin.status} bytes=${r.steps.begin.bodyBytes} ` +
         `passkeyUuid=${Boolean(r.steps.passkey?.decoded.uuids[0])} ` +
@@ -743,7 +768,8 @@ function printComparison(runs: readonly DiagnosticRun[]): void {
 function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
   const passed = runs.filter((r) => r.ok);
   const failed = runs.filter((r) => !r.ok);
-  if (passed.length === 0 || failed.length === 0) return;
+  const firstRun = runs[0];
+  if (passed.length === 0 || failed.length === 0 || !firstRun) return;
 
   const extract = (r: DiagnosticRun): Record<string, string> => ({
     cachedHit: String(r.discovery.cachedHit),
@@ -765,11 +791,11 @@ function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
     rateLimitRemaining: r.steps.begin.responseHeaders["x-rate-limit-remaining"] ?? "n/a",
   });
 
-  const keys = Object.keys(extract(runs[0]!));
+  const keys = Object.keys(extract(firstRun));
   const diffs: Array<{ key: string; passVals: string; failVals: string }> = [];
   for (const key of keys) {
-    const passSet = new Set(passed.map((r) => extract(r)[key]!));
-    const failSet = new Set(failed.map((r) => extract(r)[key]!));
+    const passSet = new Set(passed.map((r) => extract(r)[key] ?? ""));
+    const failSet = new Set(failed.map((r) => extract(r)[key] ?? ""));
     const allSame = passSet.size === 1 && failSet.size === 1 && [...passSet][0] === [...failSet][0];
     if (!allSame) {
       diffs.push({
@@ -780,22 +806,23 @@ function printPassFailDiff(runs: readonly DiagnosticRun[]): void {
     }
   }
 
-  console.log(
+  outLine(
     `\n=== PASS (${passed.map((r) => r.slot).join(",")}) vs FAIL (${failed.map((r) => r.slot).join(",")}) DIFF ===`,
   );
   if (diffs.length === 0) {
-    console.log("  No structural differences across tracked diagnostic fields.");
+    outLine("  No structural differences across tracked diagnostic fields.");
     return;
   }
   for (const d of diffs) {
-    console.log(`  ${d.key.padEnd(20)} | pass=[${d.passVals}] | fail=[${d.failVals}]`);
+    outLine(`  ${d.key.padEnd(20)} | pass=[${d.passVals}] | fail=[${d.failVals}]`);
   }
 }
 
 const envPath = getFlag("--env") ?? ".env";
 const slotFilter = parseSlots();
 const runVariants = hasFlag("--variants");
-const paceMs = Number(getFlag("--pace") ?? "3000");
+const rawPace = Number(getFlag("--pace") ?? "3000");
+const paceMs = Number.isFinite(rawPace) && rawPace >= 0 ? rawPace : 3000;
 const jsonOut = getFlag("--json");
 const logLevel = parseLogLevel(getFlag("--log-level") ?? process.env.TWITTER_LOG_LEVEL, "silent");
 const logFile = getFlag("--log-file") ?? process.env.TWITTER_LOG_FILE;
@@ -812,7 +839,7 @@ const cfg = loadArenaEnvConfig(envPath);
 const accounts = slotFilter ? cfg.accounts.filter((a) => slotFilter.has(a.slot)) : cfg.accounts;
 
 if (accounts.length === 0) {
-  console.error(`No matching Arena accounts found in ${envPath}.`);
+  process.stderr.write(`No matching Arena accounts found in ${envPath}.\n`);
   process.exit(1);
 }
 
@@ -860,6 +887,6 @@ for (const r of runs) {
 }
 
 if (jsonOut) {
-  writeFileSync(jsonOut, `${JSON.stringify(runs, null, 2)}\n`, "utf8");
-  console.log(`\nWrote full diagnostic trace to ${jsonOut}`);
+  writeFileSync(jsonOut, `${JSON.stringify(runs.map(sanitizeRunForExport), null, 2)}\n`, "utf8");
+  outLine(`\nWrote sanitized diagnostic trace to ${jsonOut}`);
 }

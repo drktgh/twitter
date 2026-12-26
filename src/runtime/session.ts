@@ -1,5 +1,5 @@
 import { noopLogger, type TwitterLogger } from "../logger.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   createVirtual,
@@ -54,6 +54,24 @@ const DEFAULT_BLOCKED_BOOT_PATTERNS = [
   "*://api.x.com/1.1/help/settings.json*",
   "*://api.x.com/1.1/hashflags.json*",
   "*://api.x.com/1.1/session/update.json*",
+  "*://abs.twimg.com/hashflags/*",
+] as const;
+
+// During full-page password login, allow `help/settings.json`, `session/update.json` (X's onboarding
+// scribe sequence), and `Chirp-*.woff2` fonts so login boot matches real Chrome HAR traffic.
+const FULL_PAGE_LOGIN_BLOCKED_PATTERNS = [
+  "*://video.twimg.com/*",
+  "*://*.twimg.com/*.png*",
+  "*://*.twimg.com/*.jpg*",
+  "*://*.twimg.com/*.jpeg*",
+  "*://*.twimg.com/*.webp*",
+  "*://api.x.com/1.1/jot/*",
+  "*://x.com/i/api/1.1/jot/*",
+  "*://analytics.x.com/*",
+  "*://accounts.google.com/*",
+  "*://*.sentry.io/*",
+  "*://api.x.com/1.1/flow/timeline.json*",
+  "*://api.x.com/1.1/hashflags.json*",
   "*://abs.twimg.com/hashflags/*",
 ] as const;
 
@@ -220,7 +238,7 @@ export interface VirtualRuntimeOptions {
  */
 export async function syncClockAligned(
   session: VirtualSession,
-  maxWaitMs = 5000,
+  maxWaitMs = 15_000,
 ): Promise<void> {
   if (typeof session.clock.sync !== "function") return;
   const res = await session.clock.sync();
@@ -228,8 +246,9 @@ export async function syncClockAligned(
     typeof res?.nowMs === "number" && Number.isFinite(res.nowMs) ? res.nowMs : undefined;
   if (v8Now === undefined) return;
   const overshootMs = v8Now - Date.now();
-  if (overshootMs > 0 && overshootMs <= maxWaitMs) {
-    await new Promise((r) => setTimeout(r, Math.ceil(overshootMs) + 5));
+  if (overshootMs > 0) {
+    const waitMs = Math.min(Math.ceil(overshootMs) + 5, maxWaitMs);
+    await new Promise((r) => setTimeout(r, waitMs));
     await session.clock.sync();
   }
 }
@@ -237,6 +256,10 @@ export async function syncClockAligned(
 export class VirtualRuntime implements AsyncDisposable {
   private session: VirtualSession | null = null;
   private tx: TxIdGenerator | null = null;
+  private bootPromise: Promise<{
+    readonly session: VirtualSession;
+    readonly tx: TxIdGenerator;
+  }> | null = null;
   private bearerToken: string | null = null;
   private guestActivatePath = "/1.1/guest/activate.json";
   private csrfToken: string | null = null;
@@ -353,6 +376,32 @@ export class VirtualRuntime implements AsyncDisposable {
       }
       return { session: this.session, tx: this.tx };
     }
+    if (this.bootPromise) {
+      const booted = await this.bootPromise;
+      if (options?.fullPage && !this.fullPageLoaded) {
+        await this.ensureFullPageLoaded();
+      }
+      return booted;
+    }
+
+    const pending = this.performBoot(initialState, options);
+    this.bootPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.bootPromise === pending) {
+        this.bootPromise = null;
+      }
+    }
+  }
+
+  private async performBoot(
+    initialState?: StorageState,
+    options?: { readonly fullPage?: boolean },
+  ): Promise<{
+    readonly session: VirtualSession;
+    readonly tx: TxIdGenerator;
+  }> {
 
     const bridgeBinaryPath = this.options.bridgeBinaryPath ?? resolveDefaultBridgeBinary();
     const network: NetworkInterfaceOptions = {
@@ -377,12 +426,16 @@ export class VirtualRuntime implements AsyncDisposable {
         languages,
         ...this.options.profileOverrides?.locale,
       },
-      webgl: {
-        vendor: "Google Inc. (Intel)",
-        renderer:
-          "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
-        ...this.options.profileOverrides?.webgl,
-      },
+      ...(this.options.browser === "chrome-desktop"
+        ? {
+            webgl: {
+              vendor: "Google Inc. (Intel)",
+              renderer:
+                "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+              ...this.options.profileOverrides?.webgl,
+            },
+          }
+        : {}),
     };
 
     const identity = this.identity;
@@ -411,9 +464,14 @@ export class VirtualRuntime implements AsyncDisposable {
       `shared=${Boolean(this.options.virtualTransport)} bin=${bridgeBinaryPath ?? "auto"}`,
     );
 
+    let createdTx: TxIdGenerator | null = null;
+    try {
     const rulesToAdd: NetworkRule[] = [];
     if (this.options.blockHeavyAssets !== false) {
-      for (const pattern of DEFAULT_BLOCKED_BOOT_PATTERNS) {
+      const patterns = options?.fullPage
+        ? FULL_PAGE_LOGIN_BLOCKED_PATTERNS
+        : DEFAULT_BLOCKED_BOOT_PATTERNS;
+      for (const pattern of patterns) {
         rulesToAdd.push({
           urlPattern: pattern,
           action: { kind: "block", reason: "boot-heavy-asset" },
@@ -534,6 +592,7 @@ export class VirtualRuntime implements AsyncDisposable {
       ...(snapshot ? { snapshot } : {}),
       ...(cachedDiscovery?.txModuleUrl ? { cachedModuleUrl: cachedDiscovery.txModuleUrl } : {}),
     });
+    createdTx = tx;
     logTiming("boot.createTxId", tTx, `cached=${Boolean(cachedDiscovery?.txModuleUrl)}`);
 
     const tPost = performance.now();
@@ -588,6 +647,13 @@ export class VirtualRuntime implements AsyncDisposable {
     this.logger.debug({ phase: "boot", hydrated: this.hydrated }, "boot complete and clock synced");
     await this.syncCookies();
     return { session, tx };
+    } catch (err) {
+      if (createdTx) {
+        await Promise.resolve(createdTx[Symbol.asyncDispose]()).catch(() => {});
+      }
+      await Promise.resolve(session[Symbol.asyncDispose]()).catch(() => {});
+      throw err;
+    }
   }
 
   /**
@@ -732,19 +798,28 @@ export class VirtualRuntime implements AsyncDisposable {
   /** Ensure a `ct0` CSRF cookie exists for authenticated OAuth2Session requests. */
   async ensureCsrfToken(): Promise<string> {
     if (this.csrfToken) return this.csrfToken;
-    const { session, tx } = await this.ensureBooted();
-    const txId = await tx.generateForUrl("https://x.com/home", "GET");
-    await session.eval(
-      `async (signedTxId) => {
-        await fetch("https://x.com/home", {
+    const { session } = await this.ensureBooted();
+    if (typeof session.fetch === "function") {
+      await session
+        .fetch("https://x.com/home", {
           method: "GET",
+          destination: "document",
           credentials: "include",
-          headers: { "x-client-transaction-id": signedTxId },
-        }).catch(() => null);
-      }`,
-      [txId],
-      { maxWaitMs: 15_000, advanceClock: false },
-    );
+          timeoutMs: 15_000,
+        })
+        .catch(() => null);
+    } else {
+      await session.eval(
+        `async () => {
+          await fetch("https://x.com/home", {
+            method: "GET",
+            credentials: "include",
+          }).catch(() => null);
+        }`,
+        [],
+        { maxWaitMs: 15_000, advanceClock: false },
+      );
+    }
     await this.syncCookies();
     if (!this.csrfToken) {
       throw new TwitterAuthError("Missing ct0 CSRF cookie required for authenticated X requests");
@@ -755,30 +830,25 @@ export class VirtualRuntime implements AsyncDisposable {
   /** Ensure a guest token (`gt`) exists for logged-out requests. */
   async ensureGuestToken(): Promise<string> {
     if (this.guestToken) return this.guestToken;
-    const { session, tx } = await this.ensureBooted();
+    const { session } = await this.ensureBooted();
     if (!this.bearerToken) {
       throw new TwitterAuthError("Could not dynamically discover X Bearer token");
     }
     const guestUrl = `https://api.x.com${this.guestActivatePath}`;
-    const txId = await tx.generateForUrl(guestUrl, "POST");
-    const lang = normalizeClientLanguage(this.options.locale);
     const res = await session.eval<{ readonly status: number; readonly guest_token?: string }>(
-      `async (url, auth, signedTx, clientLang) => {
+      `async (url, auth) => {
         const resp = await fetch(url, {
           method: "POST",
-          credentials: "include",
+          credentials: "omit",
           headers: {
             authorization: auth,
-            "x-client-transaction-id": signedTx,
-            "x-twitter-active-user": "yes",
-            "x-twitter-client-language": clientLang,
           },
         });
         const json = await resp.json().catch(() => ({}));
         return { status: resp.status, guest_token: json.guest_token };
       }`,
-      [guestUrl, this.bearerToken, txId, lang],
-      { maxWaitMs: Math.max(this.options.timeoutMs, 25_000) },
+      [guestUrl, this.bearerToken],
+      { maxWaitMs: Math.max(this.options.timeoutMs, 25_000), advanceClock: false },
     );
     if (!res.guest_token) {
       throw new TwitterAuthError(`Guest activation failed (status=${res.status})`);
@@ -861,11 +931,20 @@ export class VirtualRuntime implements AsyncDisposable {
     const snap = await session.snapshot();
     try {
       const forkedSession = await snap.fork();
-      const forkedTx = await createTxIdGenerator(forkedSession);
-      return await VirtualRuntime.fromForkedSession(this.options, forkedSession, forkedTx, {
-        bearerToken: this.bearerToken,
-        guestActivatePath: this.guestActivatePath,
-      });
+      let forkedTx: TxIdGenerator | null = null;
+      try {
+        forkedTx = await createTxIdGenerator(forkedSession);
+        return await VirtualRuntime.fromForkedSession(this.options, forkedSession, forkedTx, {
+          bearerToken: this.bearerToken,
+          guestActivatePath: this.guestActivatePath,
+        });
+      } catch (err) {
+        if (forkedTx) {
+          await Promise.resolve(forkedTx[Symbol.asyncDispose]()).catch(() => {});
+        }
+        await Promise.resolve(forkedSession[Symbol.asyncDispose]()).catch(() => {});
+        throw err;
+      }
     } finally {
       await snap.dispose();
     }
@@ -891,7 +970,11 @@ export class VirtualRuntime implements AsyncDisposable {
         : host === domain || host.endsWith(`.${domain}`);
       if (!domainMatches) continue;
       const cookiePath = c.path || "/";
-      if (!path.startsWith(cookiePath)) continue;
+      const pathMatches =
+        path === cookiePath ||
+        (path.startsWith(cookiePath) &&
+          (cookiePath.endsWith("/") || path[cookiePath.length] === "/"));
+      if (!pathMatches) continue;
       pairs.push(`${c.name}=${c.value}`);
     }
     return pairs.join("; ");
@@ -903,29 +986,41 @@ export class VirtualRuntime implements AsyncDisposable {
     return session.exportState();
   }
 
-  /** Save session cookies and storage state to disk. */
+  /** Save session cookies and storage state to disk atomically with owner-only permissions. */
   async saveSession(path: string): Promise<void> {
     const fullPath = resolve(path);
     const state = await this.exportStorageState();
-    mkdirSync(dirname(fullPath), { recursive: true });
-    writeFileSync(fullPath, JSON.stringify(state, null, 2));
+    mkdirSync(dirname(fullPath), { recursive: true, mode: 0o700 });
+    const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(state, null, 2), { mode: 0o600 });
+    renameSync(tmpPath, fullPath);
+    try {
+      chmodSync(fullPath, 0o600);
+    } catch {
+      // Ignore chmod errors on non-POSIX filesystems.
+    }
   }
 
   /** Close the underlying `@drktgh/virtual` session and tx-id handle. */
   async close(): Promise<void> {
-    if (this.tx) {
-      await this.tx[Symbol.asyncDispose]();
-      this.tx = null;
-    }
-    if (this.session) {
-      await this.session[Symbol.asyncDispose]();
-      this.session = null;
-    }
+    const tx = this.tx;
+    const session = this.session;
+    this.tx = null;
+    this.session = null;
     this.lastSnapshot = null;
     this.entryUrl = null;
     this.cachedDiscovery = null;
     this.hydrated = false;
     this.fullPageLoaded = false;
+    try {
+      if (tx) {
+        await tx[Symbol.asyncDispose]();
+      }
+    } finally {
+      if (session) {
+        await session[Symbol.asyncDispose]();
+      }
+    }
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

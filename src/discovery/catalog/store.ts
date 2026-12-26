@@ -1,5 +1,14 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+
+function resolveContainedPath(baseDir: string, relPath: string): string | null {
+  const base = resolve(baseDir);
+  const candidate = resolve(base, relPath.replace(/^\/+/, ""));
+  if (candidate !== base && !candidate.startsWith(`${base}${sep}`)) {
+    return null;
+  }
+  return candidate;
+}
 import { TwitterCatalogError } from "../../errors.ts";
 import type { ProviderBinding } from "../providers.ts";
 import {
@@ -35,7 +44,7 @@ export class CatalogIndex {
   constructor(catalog: XApiCatalog, options?: { readonly cacheDir?: string }) {
     this.raw = catalog;
     this.bundlesDir = options?.cacheDir ? join(resolve(options.cacheDir), "api-bundles") : null;
-    if (catalog.providers && Object.keys(catalog.providers).length > 0) {
+    if (catalog.providers !== undefined) {
       this.cachedBindings = { ...catalog.providers };
     }
     for (const op of catalog.graphql.operations) {
@@ -50,7 +59,7 @@ export class CatalogIndex {
   /** Return AST-discovered Relay provider bindings (lazily scanning cached bundles if needed). */
   getProviderBindings(): Readonly<Record<string, ProviderBinding>> {
     if (this.cachedBindings) return this.cachedBindings;
-    if (!this.bundlesDir || !existsSync(this.bundlesDir)) {
+    if (!this.bundlesDir || this.exactOps.size === 0 || !existsSync(this.bundlesDir)) {
       this.cachedBindings = {};
       return this.cachedBindings;
     }
@@ -83,8 +92,8 @@ export class CatalogIndex {
   readStartupBundleSource(): string | null {
     if (!this.bundlesDir) return null;
     if (this.raw.startupChunk) {
-      const explicit = join(this.bundlesDir, this.raw.startupChunk.replace(/^\/+/, ""));
-      if (existsSync(explicit)) {
+      const explicit = resolveContainedPath(this.bundlesDir, this.raw.startupChunk);
+      if (explicit && existsSync(explicit)) {
         return readFileSync(explicit, "utf8");
       }
     }
@@ -122,8 +131,7 @@ export class CatalogIndex {
     const names = typeof nameOrAliases === "string" ? [nameOrAliases] : nameOrAliases;
     const first = names[0] ?? "";
     const needle = first.toLowerCase();
-    const suggestions = this.raw.graphql.operations
-      .map((op) => op.name)
+    const suggestions = [...this.exactOps.keys()]
       .filter((name) => name.toLowerCase().includes(needle.slice(0, 6)))
       .slice(0, 8);
 
@@ -152,7 +160,7 @@ export class CatalogIndex {
   } {
     const q = query.toLowerCase();
     return {
-      graphql: this.raw.graphql.operations.filter((op) => op.name.toLowerCase().includes(q)),
+      graphql: [...this.exactOps.values()].filter((op) => op.name.toLowerCase().includes(q)),
       rest: this.raw.rest.filter((ep) => ep.path.toLowerCase().includes(q)),
     };
   }
@@ -164,6 +172,7 @@ export class CatalogIndex {
       if (!this.exactOps.has(op.name)) added += 1;
       this.exactOps.set(op.name, op);
       this.lowerOps.set(op.name.toLowerCase(), op);
+      this.enrichedCache.delete(op.name);
     }
     return added;
   }
@@ -193,8 +202,8 @@ export class CatalogIndex {
 
     let cached = this.enrichedCache.get(op.name);
     if (!cached) {
-      const chunkPath = join(this.bundlesDir, op.chunk.replace(/^\/+/, ""));
-      if (!existsSync(chunkPath)) return op;
+      const chunkPath = resolveContainedPath(this.bundlesDir, op.chunk);
+      if (!chunkPath || !existsSync(chunkPath)) return op;
       try {
         const src = readFileSync(chunkPath, "utf8");
         cached = extractOperationArgsFromSource(src, op.name);

@@ -41,6 +41,7 @@ export interface TransportResponse {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly text: string;
+  readonly bytes?: Uint8Array;
   readonly json: unknown;
   readonly rateLimit?: RateLimitInfo;
 }

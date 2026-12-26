@@ -474,8 +474,8 @@ describe("login hygiene & step-level errors", () => {
 
     expect(events.indexOf("warmGuest")).toBeGreaterThanOrEqual(0);
     expect(events.indexOf("warmGuest")).toBeLessThan(events.indexOf("importModule"));
-    expect(seenHeaders[0]?.["accept-language"]).toBe("en-US,en;q=0.9");
-    expect(seenHeaders[0]?.["x-twitter-client-language"]).toBe("en");
+    expect(seenHeaders[0]?.["accept-language"]).toBe("en-us");
+    expect(seenHeaders[0]?.["x-twitter-client-language"]).toBe("en-us");
     expect(result.ok).toBe(false);
     expect(result.failedStep).toBe("begin_login");
     expect(result.failedStatus).toBe(400);
@@ -513,13 +513,14 @@ describe("login hygiene & step-level errors", () => {
     expect(ensureCatalogCalls).toBe(0);
   });
 
-  test("loginWithCastleJetfuel uses warm Castle cache, runs mx=2 + guest/activate concurrently, and persists on cold miss", async () => {
+  test("loginWithCastleJetfuel uses warm Castle cache, warms mx=2 and activates guest token sequentially, and persists on cold miss", async () => {
     const dir = mkdtempSync(join(tmpdir(), "twitter-castle-cache-"));
     try {
       const entryUrl = "https://abs.twimg.com/x-web/x-web/entry-client-v9.js";
       const bearer = `Bearer ${"C".repeat(48)}`;
       let logCalls = 0;
-      let combinedWarmAndActivate = false;
+      let warmedGuest = false;
+      let activatedGuest = false;
       let importedUrl = "";
 
       const warmSession = {
@@ -550,11 +551,15 @@ describe("login hygiene & step-level errors", () => {
         input: { async moveMouse() {} },
         clock: { async advance() {} },
         async eval(fn: string, args: unknown[] = []) {
-          if (fn.includes("https://x.com/?mx=2") && fn.includes("Promise.all")) {
-            combinedWarmAndActivate = true;
+          const url = typeof args[0] === "string" ? args[0] : "";
+          if (fn.includes("https://x.com/?mx=2") || url.includes("?mx=2")) {
+            warmedGuest = true;
+            return { status: 200 };
+          }
+          if (url.includes("/guest/activate")) {
+            activatedGuest = true;
             return { status: 200, guest_token: "gt-warm-99" };
           }
-          const url = typeof args[0] === "string" ? args[0] : "";
           if (url.includes("begin_login")) {
             return { status: 400, bodyBase64: btoa("/onboarding/web/errors?stop") };
           }
@@ -597,7 +602,8 @@ describe("login hygiene & step-level errors", () => {
       });
 
       expect(logCalls).toBe(0);
-      expect(combinedWarmAndActivate).toBe(true);
+      expect(warmedGuest).toBe(true);
+      expect(activatedGuest).toBe(true);
       expect(importedUrl).toBe("https://abs.twimg.com/x-web/x-web/assets/castle-cached.js");
       expect(res.guestToken).toBe("gt-warm-99");
       expect(typeof createSharedVirtualTransport).toBe("function");

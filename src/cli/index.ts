@@ -20,6 +20,20 @@ function hasFlag(args: readonly string[], flag: string): boolean {
   return args.includes(flag);
 }
 
+function getFirstPositional(args: readonly string[], valueFlags: ReadonlySet<string>): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg) continue;
+    if (valueFlags.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) continue;
+    return arg;
+  }
+  return undefined;
+}
+
 function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "unknown";
   const sec = Math.floor(ms / 1000);
@@ -218,7 +232,7 @@ function runCatalogFind(args: readonly string[]): number {
   const asJson = hasFlag(args, "--json");
   const limitRaw = Number(getFlag(args, "--limit") ?? 25);
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 25;
-  const query = args.find((a) => !a.startsWith("--"));
+  const query = getFirstPositional(args, new Set(["--cache-dir", "--limit"]));
 
   if (!query) {
     process.stderr.write("Usage: twitter catalog find <query> [--limit <n>] [--json]\n");
@@ -266,7 +280,7 @@ function runCatalogFind(args: readonly string[]): number {
 function runCatalogShow(args: readonly string[]): number {
   const cacheDir = resolve(getFlag(args, "--cache-dir") ?? DEFAULT_CACHE_DIR);
   const asJson = hasFlag(args, "--json");
-  const opName = args.find((a) => !a.startsWith("--"));
+  const opName = getFirstPositional(args, new Set(["--cache-dir"]));
 
   if (!opName) {
     process.stderr.write("Usage: twitter catalog show <opName> [--json]\n");

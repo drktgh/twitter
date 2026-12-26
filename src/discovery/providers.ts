@@ -144,7 +144,7 @@ export function resolveProvidedVariables(
   providerKeys: readonly string[],
   ctx: ResolveProvidersContext,
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+  const result: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   if (providerKeys.length === 0 && !ctx.overrides) return result;
 
   let normalizedFlags: Map<string, unknown> | null = null;
@@ -175,7 +175,10 @@ export function resolveProvidedVariables(
       continue;
     }
 
-    const binding = ctx.bindings?.[providerKey];
+    const binding =
+      ctx.bindings && Object.hasOwn(ctx.bindings, providerKey)
+        ? ctx.bindings[providerKey]
+        : undefined;
     if (binding) {
       result[providerKey] = evaluateBinding(binding, ctx);
       continue;

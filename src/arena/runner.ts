@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { VirtualRpcTransport } from "@drktgh/virtual/transport";
 import { TwitterClient } from "../client.ts";
@@ -6,6 +6,7 @@ import { createSharedVirtualTransport } from "../runtime/session.ts";
 import type { XApiCatalog } from "../discovery/catalog/index.ts";
 import { TwitterApiError } from "../errors.ts";
 import {
+  redactValue,
   resolveLogger,
   serializeError,
   startTimer,
@@ -292,15 +293,8 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
               authToken: acc.authToken,
               ...(acc.ct0 ? { ct0: acc.ct0 } : {}),
             });
-            mkdirSync(dirname(sessionFile), { recursive: true });
-            await baseClient.saveSession(sessionFile);
           } else if (acc.password) {
             await baseClient.login({ username: acc.username, password: acc.password });
-            mkdirSync(dirname(sessionFile), { recursive: true });
-            await baseClient.saveSession(sessionFile);
-            if (options.accounts.length > 1) {
-              await sleep(3_000);
-            }
           }
         } catch (err) {
           slotLog.error(
@@ -310,7 +304,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
           loginErrors.push({
             slot: acc.slot,
             username: acc.username,
-            error: err instanceof Error ? err.message : String(err),
+            error: String(redactValue(err instanceof Error ? err.message : String(err))),
           });
           await baseClient.close().catch(() => undefined);
           return;
@@ -330,7 +324,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
         userId = standing.userId ?? "";
         isPremium = standing.entitlements.isAnyPremiumSubscriber;
         isProtected = standing.isProtected;
-      } catch {
+      } catch (viewerErr) {
         // Fallback to users.getByUsername if viewerQuery fails in limited fixtures.
         try {
           const u = await baseClient.users.getByUsername(acc.username);
@@ -338,6 +332,25 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
           isProtected = u?.protected === true;
         } catch {
           userId = "";
+        }
+        if (!userId && !acc.transport) {
+          loginErrors.push({
+            slot: acc.slot,
+            username: acc.username,
+            error:
+              viewerErr instanceof Error
+                ? `viewer verification failed: ${viewerErr.message}`
+                : `viewer verification failed: ${String(viewerErr)}`,
+          });
+          await baseClient.close().catch(() => undefined);
+          return;
+        }
+      }
+      if (!acc.transport && userId && !standing?.isSuspended) {
+        const sessionFile = join(arenaDir, `${acc.slot.toLowerCase()}.session.json`);
+        if (!existsSync(sessionFile)) {
+          mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 });
+          await baseClient.saveSession(sessionFile);
         }
       }
     }
@@ -364,14 +377,22 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
     const [firstAccount, ...restAccounts] = options.accounts;
     if (firstAccount) {
       await bootAccount(firstAccount);
+      if (isPasswordLogin(firstAccount) && restAccounts.some(isPasswordLogin)) {
+        await sleep(3_000);
+      }
     }
     const fastRest = restAccounts.filter((acc) => !isPasswordLogin(acc));
     const passwordRest = restAccounts.filter((acc) => isPasswordLogin(acc));
     if (fastRest.length > 0) {
       await Promise.all(fastRest.map((acc) => bootAccount(acc)));
     }
-    for (const acc of passwordRest) {
+    for (let i = 0; i < passwordRest.length; i += 1) {
+      const acc = passwordRest[i];
+      if (!acc) continue;
       await bootAccount(acc);
+      if (i < passwordRest.length - 1) {
+        await sleep(3_000);
+      }
     }
 
     const allHandles = Object.values(handles).filter((h): h is ArenaAccountHandle => Boolean(h));
@@ -483,7 +504,7 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
               step: step.name,
               status: "failed",
               durationMs: Math.round(performance.now() - started),
-              error: err instanceof Error ? err.message : String(err),
+              error: String(redactValue(err instanceof Error ? err.message : String(err))),
               errorCode: err instanceof TwitterApiError ? err.primaryCode : null,
             });
           }
@@ -524,8 +545,10 @@ export async function runArena(options: RunArenaOptions): Promise<ArenaRunReport
 
     if (!dryRun) {
       const reportPath = join(arenaDir, "last-report.json");
-      mkdirSync(dirname(reportPath), { recursive: true });
-      writeFileSync(reportPath, JSON.stringify(report, null, 2));
+      mkdirSync(dirname(reportPath), { recursive: true, mode: 0o700 });
+      const tmpPath = `${reportPath}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmpPath, JSON.stringify(report, null, 2), { mode: 0o600 });
+      renameSync(tmpPath, reportPath);
     }
     return report;
   } finally {

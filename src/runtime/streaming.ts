@@ -3,6 +3,25 @@ import { noopLogger, type TwitterLogger } from "../logger.ts";
 import type { SseEvent, StreamRequest, TwitterTransport } from "../types.ts";
 import { mergeHeaders } from "./transport.ts";
 
+const MAX_STREAM_BUFFER_CHARS = 8 * 1024 * 1024;
+const ALLOWED_STREAM_HOST_RE = /(?:^|\.)(?:x\.com|twitter\.com|pscp\.tv|periscope\.tv)$/i;
+
+function assertTrustedStreamUrl(rawUrl: string, allowWs = false): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new TwitterApiError(`Invalid stream URL: ${rawUrl}`, { status: 0, url: rawUrl });
+  }
+  const okProtocol = parsed.protocol === "https:" || (allowWs && parsed.protocol === "wss:");
+  if (!okProtocol || !ALLOWED_STREAM_HOST_RE.test(parsed.hostname)) {
+    throw new TwitterApiError(`Untrusted stream origin blocked: ${parsed.origin}`, {
+      status: 0,
+      url: rawUrl,
+    });
+  }
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return;
   const reason = signal.reason;
@@ -61,6 +80,9 @@ export async function* parseNdjsonStream<T = unknown>(
   for await (const chunk of chunks) {
     throwIfAborted(signal);
     buffer += decoder.decode(chunk, { stream: true });
+    if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+      throw new RangeError(`NDJSON stream buffer exceeded ${MAX_STREAM_BUFFER_CHARS} chars`);
+    }
     let newlineIdx = buffer.indexOf("\n");
     while (newlineIdx >= 0) {
       const line = buffer.slice(0, newlineIdx).replace(/\r$/, "").trim();
@@ -140,6 +162,9 @@ export async function* parseSseStream(
   for await (const chunk of chunks) {
     throwIfAborted(signal);
     buffer += decoder.decode(chunk, { stream: true });
+    if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+      throw new RangeError(`SSE stream buffer exceeded ${MAX_STREAM_BUFFER_CHARS} chars`);
+    }
     let newlineIdx = buffer.indexOf("\n");
     while (newlineIdx >= 0) {
       const line = buffer.slice(0, newlineIdx);
@@ -175,6 +200,7 @@ export async function* openSignedStream(
     return;
   }
 
+  assertTrustedStreamUrl(req.url, false);
   const headers = transport.signRequestHeaders
     ? await transport.signRequestHeaders(req)
     : mergeHeaders({}, req.headers);
@@ -189,6 +215,7 @@ export async function* openSignedStream(
   const resp = await fetch(req.url, {
     method: req.method,
     headers,
+    redirect: "error",
     ...(body !== undefined ? { body } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
   });
@@ -213,6 +240,7 @@ export async function* openSignedStream(
     }
   } finally {
     await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }
 
@@ -226,6 +254,7 @@ export async function openSignedWebSocket(
     readonly logger?: TwitterLogger;
   } = {},
 ): Promise<WebSocket> {
+  assertTrustedStreamUrl(url, true);
   const httpUrl = url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
   const headers = transport.signRequestHeaders
     ? await transport.signRequestHeaders({

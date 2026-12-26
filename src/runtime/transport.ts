@@ -58,26 +58,45 @@ function hasGuestExpiredErrorCode(body: unknown): boolean {
 
 const TEXT_ENCODER = new TextEncoder();
 
+function sanitizeMultipartToken(value: string): string {
+  return value.replace(/[\r\n\0]+/g, "").replace(/\\/g, "\\\\").replace(/"/g, "%22");
+}
+
+function sanitizeMultipartContentType(value: string): string {
+  return value.replace(/[\r\n\0]+/g, "").trim() || "application/octet-stream";
+}
+
+function randomBoundaryHex(byteLen = 16): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLen));
+  let hex = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    hex += (bytes[i] ?? 0).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
 function buildMultipartBody(
   fields: readonly TransportMultipartField[],
 ): { readonly contentType: string; readonly body: Uint8Array } {
-  const boundary = `----WebKitFormBoundary${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const boundary = `----WebKitFormBoundary${randomBoundaryHex(12)}`;
   const chunks: Uint8Array[] = [];
   for (const field of fields) {
-    const safeName = field.name.replace(/"/g, "%22");
+    const safeName = sanitizeMultipartToken(field.name);
     let header = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"`;
     if (typeof field.value === "string") {
       if (field.filename) {
-        header += `; filename="${field.filename.replace(/"/g, "%22")}"`;
+        header += `; filename="${sanitizeMultipartToken(field.filename)}"`;
       }
       if (field.contentType) {
-        header += `\r\nContent-Type: ${field.contentType}`;
+        header += `\r\nContent-Type: ${sanitizeMultipartContentType(field.contentType)}`;
       }
       header += `\r\n\r\n${field.value}\r\n`;
       chunks.push(TEXT_ENCODER.encode(header));
     } else {
-      const filename = (field.filename || "file").replace(/"/g, "%22");
-      const contentType = field.contentType || "application/octet-stream";
+      const filename = sanitizeMultipartToken(field.filename || "file");
+      const contentType = sanitizeMultipartContentType(
+        field.contentType || "application/octet-stream",
+      );
       header += `; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`;
       chunks.push(TEXT_ENCODER.encode(header));
       chunks.push(field.value);
@@ -167,6 +186,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
         authorization: this.runtime.requireBearerToken(),
         origin: identity.origin,
         referer: identity.referer,
+        timezone: this.runtime.timezone,
         "x-twitter-active-user": "yes",
         "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
         ...identity.extraHeaders,
@@ -218,6 +238,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
         authorization: this.runtime.requireBearerToken(),
         origin: identity.origin,
         referer: identity.referer,
+        timezone: this.runtime.timezone,
         "x-twitter-active-user": "yes",
         "x-twitter-client-language": normalizeClientLanguage(this.runtime.locale),
         ...identity.extraHeaders,
@@ -244,20 +265,13 @@ export class VirtualTwitterTransport implements TwitterTransport {
     }
 
     let textBody: string | null = null;
-    let binaryBase64: string | null = null;
-    let multipart: SerializedMultipartField[] | null = null;
-
-    if (req.multipart && req.multipart.length > 0) {
-      multipart = serializeMultipart(req.multipart);
-    } else if (req.formFields) {
+    if (req.formFields) {
       textBody = new URLSearchParams(req.formFields).toString();
       if (!headers["content-type"]) {
         headers["content-type"] = "application/x-www-form-urlencoded";
       }
     } else if (typeof req.body === "string") {
       textBody = req.body;
-    } else if (req.body instanceof Uint8Array) {
-      binaryBase64 = bytesToBase64(req.body);
     }
 
     const timeoutMs = req.timeoutMs ?? this.runtime.timeoutMs;
@@ -270,6 +284,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
       readonly url: string;
       readonly headers: Record<string, string>;
       readonly text: string;
+      readonly bytes?: Uint8Array;
     };
 
     if (typeof session.fetch === "function") {
@@ -300,14 +315,20 @@ export class VirtualTwitterTransport implements TwitterTransport {
       for (const [k, v] of Object.entries(resp.headers)) {
         respHeaders[k.toLowerCase()] = String(v);
       }
+      const respBytes = typeof resp.bytes === "function" ? resp.bytes() : undefined;
       result = {
         ok: resp.ok,
         status: resp.status,
         url: resp.url || req.url,
         headers: respHeaders,
         text: resp.body,
+        ...(respBytes ? { bytes: respBytes } : {}),
       };
     } else {
+      const multipart =
+        req.multipart && req.multipart.length > 0 ? serializeMultipart(req.multipart) : null;
+      const binaryBase64 =
+        !multipart && req.body instanceof Uint8Array ? bytesToBase64(req.body) : null;
       result = await session.eval<{
         readonly ok: boolean;
         readonly status: number;
@@ -414,6 +435,7 @@ export class VirtualTwitterTransport implements TwitterTransport {
       url: result.url,
       headers: result.headers,
       text: result.text,
+      ...(result.bytes ? { bytes: result.bytes } : {}),
       json,
       rateLimit,
     };
